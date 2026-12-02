@@ -25,17 +25,26 @@ jobs:
         with:
           lfs: false
 
-      - name: Set up Java 17
+      - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
-      - name: Set up Flutter (stable)
+      - name: Set up Flutter (3.44.0)
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
+          flutter-version: '3.44.0'
           cache: true
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" || true
+          fi
 
       - name: Install tapatan_app dependencies
         working-directory: tapatan_app
@@ -49,14 +58,6 @@ jobs:
         working-directory: tapatan_app
         run: flutter test
 
-      - name: Build tapatan_app release APK
-        working-directory: tapatan_app
-        run: |
-          flutter build apk --release
-          mkdir -p build/apk_out
-          cp build/app/outputs/flutter-apk/app-release.apk build/apk_out/tapatan-app-v3-release.apk
-          ls -lh build/apk_out/tapatan-app-v3-release.apk
-
       - name: Verify pos_app protocol & wallet tests
         working-directory: pos_app
         run: |
@@ -65,6 +66,16 @@ jobs:
 
       - name: Verify tapatan_backend syntax
         run: node -c tapatan_backend/server.js
+
+      - name: Build tapatan_app release APK
+        working-directory: tapatan_app
+        run: |
+          sed -i 's/-Xmx1536m/-Xmx3072m/' android/gradle.properties
+          sed -i 's/org.gradle.workers.max=1/org.gradle.workers.max=2/' android/gradle.properties
+          flutter build apk --release
+          mkdir -p build/apk_out
+          cp build/app/outputs/flutter-apk/app-release.apk build/apk_out/tapatan-app-v3-release.apk
+          ls -lh build/apk_out/tapatan-app-v3-release.apk
 
       - name: Upload tapatan-app-v3-release.apk artifact
         uses: actions/upload-artifact@v4
