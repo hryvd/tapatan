@@ -63,11 +63,27 @@ function loadDb() {
   try {
     const raw = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
     if (!raw || typeof raw.accounts !== 'object') {
-      return { version: 2, accounts: {} };
+      return {
+        version: 2,
+        accounts: {},
+        redeemedVouchers: {},
+        posSettlements: {},
+      };
+    }
+    if (!raw.redeemedVouchers || typeof raw.redeemedVouchers !== 'object') {
+      raw.redeemedVouchers = {};
+    }
+    if (!raw.posSettlements || typeof raw.posSettlements !== 'object') {
+      raw.posSettlements = {};
     }
     return raw;
   } catch (_) {
-    return { version: 2, accounts: {} };
+    return {
+      version: 2,
+      accounts: {},
+      redeemedVouchers: {},
+      posSettlements: {},
+    };
   }
 }
 
@@ -640,6 +656,95 @@ function createServer() {
           saveDb(db);
           return sendJson(res, 200, { success: true });
         }
+      }
+
+      // 8. Offline Voucher Settlement & Global Anti-Replay Ledger
+      if (req.method === 'POST' && pathname === '/api/vouchers/settle') {
+        const body = await readJsonBody(req);
+        const tptxId = String(body.tptxId || '').trim().toUpperCase();
+        const amount = Number(body.amount || 0);
+        if (!tptxId || !(amount > 0)) {
+          return sendJson(res, 400, {
+            success: false,
+            error: 'Valid tptxId and positive amount are required.',
+          });
+        }
+        const db = loadDb();
+        if (db.redeemedVouchers[tptxId]) {
+          return sendJson(res, 409, {
+            success: false,
+            alreadyRedeemed: true,
+            error: `Voucher ${tptxId} was already redeemed.`,
+            settlement: db.redeemedVouchers[tptxId],
+          });
+        }
+        const settlement = {
+          tptxId,
+          amount,
+          senderHandle: String(body.senderHandle || '@tapat').trim(),
+          receiverEmail: normalizeEmail(body.receiverEmail),
+          cardId: String(body.cardId || '').trim(),
+          cardUid: String(body.cardUid || '').trim().toUpperCase(),
+          settledAt: String(body.settledAt || new Date().toISOString()),
+        };
+        db.redeemedVouchers[tptxId] = settlement;
+        saveDb(db);
+        return sendJson(res, 201, { success: true, settlement });
+      }
+
+      const voucherLookupMatch = pathname.match(/^\/api\/vouchers\/([^/]+)$/i);
+      if (req.method === 'GET' && voucherLookupMatch) {
+        const tptxId = decodeURIComponent(voucherLookupMatch[1])
+          .trim()
+          .toUpperCase();
+        const db = loadDb();
+        const entry = db.redeemedVouchers[tptxId] || null;
+        return sendJson(res, 200, {
+          success: true,
+          redeemed: !!entry,
+          settlement: entry,
+        });
+      }
+
+      // 9. Idempotent POS Card Debit Settlement
+      if (req.method === 'POST' && pathname === '/api/pos/settle') {
+        const body = await readJsonBody(req);
+        const cardId = String(body.cardId || '').trim();
+        const walletSeq = Number(body.walletSeq ?? -1);
+        const amount = Number(body.amount || 0);
+        if (!cardId || walletSeq < 0 || !(amount >= 0)) {
+          return sendJson(res, 400, {
+            success: false,
+            error: 'cardId, non-negative walletSeq, and amount are required.',
+          });
+        }
+        const db = loadDb();
+        const key = `${cardId}:${walletSeq}`;
+        if (db.posSettlements[key]) {
+          return sendJson(res, 200, {
+            success: true,
+            duplicate: true,
+            settlement: db.posSettlements[key],
+          });
+        }
+        const settlement = {
+          key,
+          cardId,
+          cardUid: String(body.cardUid || '').trim().toUpperCase(),
+          walletSeq,
+          amount,
+          handle: String(body.handle || '').trim(),
+          merchant: String(body.merchant || 'Sar-E POS').trim(),
+          cryptogram: String(body.cryptogram || '').trim(),
+          settledAt: String(body.settledAt || new Date().toISOString()),
+        };
+        db.posSettlements[key] = settlement;
+        saveDb(db);
+        return sendJson(res, 201, {
+          success: true,
+          duplicate: false,
+          settlement,
+        });
       }
 
       return sendJson(res, 404, {

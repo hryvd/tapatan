@@ -11,6 +11,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/user_provider.dart';
 import '../services/nfc_service.dart';
 import '../ui/card_face.dart' as ui_card;
+import '../ui/chip_wallet_sheet.dart';
+import '../ui/tapat_card_3d.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import '../utils/lucide_icons.dart';
@@ -322,6 +324,25 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
     });
   }
 
+  bool _inspecting = false;
+
+  Future<void> _inspectChipWallet() async {
+    if (_inspecting || _syncing) return;
+    setState(() => _inspecting = true);
+    showToast(context, 'Hold JCOP4 card to inspect chip wallet…');
+    final result = await NfcService.inspectCardWallet();
+    if (!mounted) return;
+    setState(() => _inspecting = false);
+    if (result['success'] == true) {
+      await showChipWalletInspectorSheet(context, result);
+    } else {
+      showToast(
+        context,
+        (result['error'] as String?) ?? 'Could not read JCOP4 chip wallet',
+      );
+    }
+  }
+
   Future<void> _syncJcopCard() async {
     if (_syncing) return;
     final user = ref.read(userProvider);
@@ -338,6 +359,10 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
       targetCardId,
       user.email,
       name: user.name,
+      handle: user.displayHandle,
+      balance: user.balance,
+      accountSlot: user.activeAccountSlot,
+      singleTapAutoLock: user.singleTapAutoLock,
     );
     if (!mounted) return;
 
@@ -404,14 +429,14 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
     switch (state) {
       case 'op_ready':
       case 'ENROLLED':
-        return T.emerald300;
+        return T.teal;
       case 'secured':
-        return T.amber300;
+        return T.amber500;
       case 'locked':
       case 'terminated':
-        return T.red400;
+        return T.red500;
       default:
-        return T.teal;
+        return T.skyDeep;
     }
   }
 
@@ -471,7 +496,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                     children: [
                       Text(
                         current.tag,
-                        style: T.text(12, color: T.white(.5)),
+                        style: T.text(12, w: T.w600, color: T.inkMuted),
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -493,12 +518,12 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                     ),
                     const SizedBox(width: 6),
                     _RoundDockBtn(
-                      icon: LucideIcons.chevronUp,
+                      icon: LucideIcons.chevronLeft,
                       onTap: () => _stepCard(-1, cards.length),
                     ),
                     const SizedBox(width: 6),
                     _RoundDockBtn(
-                      icon: LucideIcons.chevronDown,
+                      icon: LucideIcons.chevronRight,
                       onTap: () => _stepCard(1, cards.length),
                     ),
                   ],
@@ -538,10 +563,10 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                                     child: Container(
                                       foregroundDecoration: BoxDecoration(
                                         color: Color.fromRGBO(
-                                          11,
-                                          17,
-                                          30,
-                                          offset == 2 ? 0.58 : 0.34,
+                                          242,
+                                          247,
+                                          249,
+                                          offset == 2 ? 0.56 : 0.30,
                                         ),
                                         borderRadius: BorderRadius.circular(T.rCard),
                                       ),
@@ -595,13 +620,26 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                       },
                       onSwipe: (dir) => _stepCard(dir, cards.length),
                       onSwipeHorizontal: (dir) => _stepCard(dir, cards.length),
-                      front: (tx, ty) => ui_card.CardFace(
-                        card: current.ui,
-                        holder: holder,
-                        tiltX: tx,
-                        tiltY: ty,
-                        frozen: isFrozen,
-                      ),
+                      front: (tx, ty) => current.ui.physical
+                          ? TapatCard3D(
+                              handle: user.displayHandle,
+                              holder: holder,
+                              cardNumber: current.ui.num,
+                              forgedPads: 6,
+                              litPads: user.cardArmed ? 6 : 3,
+                              nfcActive: _syncing || user.cardArmed,
+                              armed: user.cardArmed,
+                              frozen: isFrozen,
+                              interactive: false,
+                              externalTilt: Offset(tx, ty),
+                            )
+                          : ui_card.CardFace(
+                              card: current.ui,
+                              holder: holder,
+                              tiltX: tx,
+                              tiltY: ty,
+                              frozen: isFrozen,
+                            ),
                       back: _CardBackFace(
                         resolved: current,
                         uid: uidText,
@@ -667,7 +705,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                       height: 6,
                       width: i == safeIdx ? 20 : 6,
                       decoration: BoxDecoration(
-                        color: i == safeIdx ? T.teal : T.white(.25),
+                        color: i == safeIdx ? T.teal : T.slate300,
                         borderRadius: BorderRadius.circular(99),
                       ),
                     ),
@@ -720,11 +758,9 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                     active: _syncing,
                     onTap: _syncJcopCard,
                   ),
-                  _DockAction(
-                    icon: LucideIcons.snowflake,
-                    label: isFrozen ? 'Unfreeze' : 'Freeze',
-                    active: isFrozen,
-                    onTap: () {
+                  _HoldFreezeDockAction(
+                    frozen: isFrozen,
+                    onToggleFreeze: () {
                       setState(() => _frozen[current.ui.id] = !isFrozen);
                       showToast(
                         context,
@@ -733,6 +769,12 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                             : '${current.ui.name} frozen',
                       );
                     },
+                    onShortTap: () => showToast(
+                      context,
+                      isFrozen
+                          ? 'Press & hold to unfreeze card'
+                          : 'Press & hold to freeze card',
+                    ),
                   ),
                 ],
               ),
@@ -762,13 +804,13 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                                   width: 8,
                                   height: 8,
                                   decoration: const BoxDecoration(
-                                    color: T.emerald400,
+                                    color: T.tealBright,
                                     shape: BoxShape.circle,
                                   ),
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  'Live JCOP4 Telemetry',
+                                  'Card status',
                                   style: T.text(14, w: T.w700),
                                 ),
                               ],
@@ -776,10 +818,10 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                             AnimatedRotation(
                               turns: _drawerOpen ? 0.5 : 0,
                               duration: const Duration(milliseconds: 180),
-                              child: Icon(
+                              child: const Icon(
                                 LucideIcons.chevronDown,
                                 size: 16,
-                                color: T.white(.6),
+                                color: T.inkSubtle,
                               ),
                             ),
                           ],
@@ -859,9 +901,9 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                                         color: (user.pinRetriesLeft < 0 ||
                                                 i < user.pinRetriesLeft)
                                             ? (user.pinRetriesLeft == 0
-                                                ? T.red400
-                                                : T.teal)
-                                            : T.white(.12),
+                                                ? T.red500
+                                                : T.tealBright)
+                                            : T.trackBg,
                                         borderRadius: BorderRadius.circular(99),
                                       ),
                                     ),
@@ -886,15 +928,24 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                             if (_syncStatus.isNotEmpty) ...[
                               const SizedBox(height: 10),
                               Glass(
-                                radius: 12,
+                                kind: GlassKind.tint,
+                                radius: 14,
                                 padding: const EdgeInsets.all(10),
                                 child: Text(
                                   _syncStatus,
                                   textAlign: TextAlign.center,
-                                  style: T.text(11, color: Colors.white),
+                                  style: T.text(11.5, w: T.w600, color: T.ink),
                                 ),
                               ),
                             ],
+                            const SizedBox(height: 10),
+                            _TelemetryRow(
+                              k: 'Chip Wallet Sync',
+                              v: Text(
+                                'Synced · ${user.displayHandle} · Seq #${user.lastCardWalletSeq}',
+                                style: T.mono(12, color: T.teal, w: T.w600),
+                              ),
+                            ),
                             const SizedBox(height: 12),
                             Btn(
                               variant: BtnVariant.glass,
@@ -906,13 +957,37 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                                   const Icon(
                                     LucideIcons.nfc,
                                     size: 16,
-                                    color: Colors.white,
+                                    color: T.skyText,
                                   ),
                                   const SizedBox(width: 8),
                                   Text(
                                     _syncing
                                         ? 'Hold JCOP4 Card Against Phone…'
                                         : 'Tap to Verify & Sync Card',
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Btn(
+                              variant: BtnVariant.glass,
+                              width: double.infinity,
+                              onTap: (_syncing || _inspecting)
+                                  ? null
+                                  : _inspectChipWallet,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    LucideIcons.cpu,
+                                    size: 16,
+                                    color: T.teal,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    _inspecting
+                                        ? 'Reading JCOP4 Chip Wallet…'
+                                        : 'Inspect Chip Wallet',
                                   ),
                                 ],
                               ),
@@ -983,8 +1058,8 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                         isFrozen ? 'Frozen' : (isActive ? 'Active · Primary' : 'Ready'),
                         style: T.text(
                           12.5,
-                          w: T.w600,
-                          color: isFrozen ? T.teal : T.emerald300,
+                          w: T.w700,
+                          color: isFrozen ? T.skyDeep : T.teal,
                         ),
                       ),
                     ),
@@ -1087,9 +1162,12 @@ class _RoundDockBtn extends StatelessWidget {
         height: 36,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: primary ? T.teal : T.glassPillFill,
+          gradient: primary ? T.btnLiquidGradient : null,
+          color: primary ? null : Colors.white,
+          border: primary ? null : Border.all(color: T.surfaceBorder),
+          boxShadow: T.pillShadow,
         ),
-        child: Icon(icon, size: 16, color: Colors.white),
+        child: Icon(icon, size: 16, color: primary ? Colors.white : T.ink),
       ),
     );
   }
@@ -1117,7 +1195,7 @@ class _DockAction extends StatelessWidget {
           duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.symmetric(vertical: 10),
           decoration: BoxDecoration(
-            color: active ? T.teal : Colors.transparent,
+            color: active ? T.tealPale : Colors.transparent,
             borderRadius: BorderRadius.circular(20),
           ),
           child: Column(
@@ -1126,7 +1204,7 @@ class _DockAction extends StatelessWidget {
               Icon(
                 icon,
                 size: 18,
-                color: active ? Colors.white : T.white(.75),
+                color: active ? T.tealPressed : T.inkSub,
               ),
               const SizedBox(height: 4),
               Text(
@@ -1135,11 +1213,131 @@ class _DockAction extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: T.text(
                   10.5,
-                  w: T.w600,
-                  color: active ? Colors.white : T.white(.75),
+                  w: T.w700,
+                  color: active ? T.tealPressed : T.inkSub,
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HoldFreezeDockAction extends StatefulWidget {
+  final bool frozen;
+  final VoidCallback onToggleFreeze;
+  final VoidCallback onShortTap;
+
+  const _HoldFreezeDockAction({
+    required this.frozen,
+    required this.onToggleFreeze,
+    required this.onShortTap,
+  });
+
+  @override
+  State<_HoldFreezeDockAction> createState() => _HoldFreezeDockActionState();
+}
+
+class _HoldFreezeDockActionState extends State<_HoldFreezeDockAction>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  bool _holding = false;
+  bool _confirmed = false;
+  DateTime? _downAt;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 650),
+    )..addStatusListener((s) {
+        if (s == AnimationStatus.completed && !_confirmed && _holding) {
+          _confirmed = true;
+          setState(() => _holding = false);
+          HapticFeedback.mediumImpact();
+          widget.onToggleFreeze();
+        }
+      });
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _begin() {
+    if (_holding) return;
+    _confirmed = false;
+    _downAt = DateTime.now();
+    setState(() => _holding = true);
+    _ctrl.forward(from: 0);
+  }
+
+  void _end({required bool cancel}) {
+    if (!_holding && !_ctrl.isAnimating) return;
+    final elapsed = _downAt != null
+        ? DateTime.now().difference(_downAt!).inMilliseconds
+        : 650;
+    _ctrl.reset();
+    final wasHolding = _holding;
+    setState(() => _holding = false);
+    if (!cancel && wasHolding && !_confirmed && elapsed < 220) {
+      widget.onShortTap();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = widget.frozen ? T.tealPressed : T.inkSub;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => _begin(),
+        onTapUp: (_) => _end(cancel: false),
+        onTapCancel: () => _end(cancel: true),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            decoration: BoxDecoration(
+              color: widget.frozen ? T.tealPale : Colors.transparent,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned.fill(
+                  child: AnimatedBuilder(
+                    animation: _ctrl,
+                    builder: (_, _) => Align(
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: _holding ? _ctrl.value : 0.0,
+                        heightFactor: 1.0,
+                        child: ColoredBox(color: T.op(T.sky, .18)),
+                      ),
+                    ),
+                  ),
+                ),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(LucideIcons.snowflake, size: 18, color: fg),
+                    const SizedBox(height: 4),
+                    Text(
+                      widget.frozen ? 'Hold · Unfreeze' : 'Hold · Freeze',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: T.text(10, w: T.w700, color: fg),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1157,7 +1355,7 @@ class _TelemetryRow extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(k, style: T.text(12, color: T.white(.5))),
+        Text(k, style: T.text(12, color: T.inkSubtle)),
         const SizedBox(width: 12),
         Flexible(child: v),
       ],
@@ -1282,17 +1480,18 @@ class _CardBackFaceState extends State<_CardBackFace> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('BANK', style: T.mono(8, color: T.white(.5))),
-                    Text(c.bank ?? c.name, style: T.mono(11)),
+                    Text('BANK', style: T.mono(8, color: T.white(.55))),
+                    Text(c.bank ?? c.name,
+                        style: T.mono(11, color: Colors.white)),
                     const SizedBox(height: 8),
-                    Text('ACCOUNT NO.', style: T.mono(8, color: T.white(.5))),
+                    Text('ACCOUNT NO.', style: T.mono(8, color: T.white(.55))),
                     GestureDetector(
                       onTap: _revealCvv,
                       child: Text(
                         _cvvSecs > 0
                             ? (widget.resolved.acct ?? widget.resolved.raw.cardNumber)
                             : '•••• •••• $last4',
-                        style: T.mono(11),
+                        style: T.mono(11, color: Colors.white),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -1301,12 +1500,12 @@ class _CardBackFaceState extends State<_CardBackFace> {
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('EXPIRES', style: T.mono(8, color: T.white(.5))),
+                            Text('EXPIRES', style: T.mono(8, color: T.white(.55))),
                             Text(
                               widget.resolved.raw.expiry.isNotEmpty
                                   ? widget.resolved.raw.expiry
                                   : '12/28',
-                              style: T.mono(11),
+                              style: T.mono(11, color: Colors.white),
                             ),
                           ],
                         ),
@@ -1443,19 +1642,19 @@ class _CardBackFaceState extends State<_CardBackFace> {
                                       : widget.uid,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: T.mono(9.5),
+                                  style: T.mono(9.5, color: Colors.white),
                                 ),
                               ),
                               const SizedBox(height: 6),
                               Text(
                                 'APPLET AID',
-                                style: T.mono(7.5, color: T.white(.5)),
+                                style: T.mono(7.5, color: T.white(.55)),
                               ),
                               Text(
                                 'F07461706174616E0101',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: T.mono(9.5),
+                                style: T.mono(9.5, color: Colors.white),
                               ),
                             ],
                           ),
@@ -1570,34 +1769,38 @@ class _XRayExplodedCard extends StatelessWidget {
           34,
           Container(
             decoration: BoxDecoration(
-              color: const Color(0xCC06141F),
+              color: const Color(0xEA0B1828),
               borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: T.op(T.teal, .4)),
+              boxShadow: T.strongShadow,
             ),
             alignment: Alignment.center,
             child: Container(
-              width: 122,
+              width: 126,
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: T.op(T.teal, .24),
+                color: T.op(T.tealBright, .16),
+                border: Border.all(color: T.tealMint),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('NXP J3R150 DIE', style: T.mono(9, w: T.w700)),
+                  Text('NXP J3R150 DIE',
+                      style: T.mono(9, w: T.w700, color: Colors.white)),
                   Text(
                     'TapatMFAApplet',
-                    style: T.mono(8, color: T.white(.75)),
+                    style: T.mono(8, color: T.tealLight),
                   ),
-                  Text('EEPROM ● OK', style: T.mono(8, color: T.white(.75))),
+                  Text('EEPROM ● OK', style: T.mono(8, color: T.tealLight)),
                   Text(
                     'PIN ${pinRetriesLeft < 0 ? 5 : pinRetriesLeft}/5 tries',
-                    style: T.mono(8, color: T.white(.75)),
+                    style: T.mono(8, color: T.tealLight),
                   ),
                   Text(
                     'TMAC tape: ${armed ? 'armed' : 'idle'}',
-                    style: T.mono(8, color: T.white(.75)),
+                    style: T.mono(8, color: T.tealLight),
                   ),
                 ],
               ),
@@ -1605,13 +1808,14 @@ class _XRayExplodedCard extends StatelessWidget {
           ),
         ),
 
-        // Middle Layer: Copper ISO 14443-4 Coil + Animated Trace
+        // Middle Layer: Sky/Teal ISO 14443-4 Coil + Animated Trace
         _angledLayer(
           0,
           Container(
             decoration: BoxDecoration(
-              color: T.op(T.amber500, .06),
+              color: T.op(T.teal, .10),
               borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: T.op(T.tealBright, .5)),
             ),
             padding: const EdgeInsets.all(8),
             child: AnimatedBuilder(
@@ -1623,19 +1827,25 @@ class _XRayExplodedCard extends StatelessWidget {
           ),
         ),
 
-        // Top Layer: Flat Matte Polycarbonate Shell
+        // Top Layer: Frosted Sky Polycarbonate Shell + Hologram
         _angledLayer(
           -34,
           Container(
             decoration: BoxDecoration(
-              color: const Color(0x22FFFFFF),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [T.white(.76), T.op(T.skyPale, .38)],
+              ),
               borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: T.skyBorder),
+              boxShadow: T.glassShadow,
             ),
             padding: const EdgeInsets.all(12),
             alignment: Alignment.topLeft,
             child: Text(
-              'tap@tan · polycarbonate shell',
-              style: T.text(11, w: T.w800),
+              'tap@tan · polycarbonate + hologram',
+              style: T.text(11, w: T.w800, color: T.ink),
             ),
           ),
         ),
@@ -1650,8 +1860,8 @@ class _AntennaPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final gold = Paint()
-      ..color = T.amber500
+    final coil = Paint()
+      ..color = T.sky
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.2;
 
@@ -1667,7 +1877,7 @@ class _AntennaPainter extends CustomPainter {
           ),
           const Radius.circular(8),
         ),
-        gold,
+        coil,
       );
     }
 
@@ -1684,7 +1894,7 @@ class _AntennaPainter extends CustomPainter {
       final seg = metric.length * 0.14;
       final end = start + seg;
       final pulsePaint = Paint()
-        ..color = T.teal
+        ..color = T.tealBright
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.4
         ..strokeCap = StrokeCap.round;
@@ -1838,61 +2048,6 @@ class _AddCardStudioState extends State<_AddCardStudio> {
   }
 
   Future<void> _confirmDialog() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      barrierColor: T.blk(.65),
-      builder: (dCtx) => Dialog(
-        backgroundColor: Colors.transparent,
-        child: Glass(
-          kind: GlassKind.strong,
-          radius: 28,
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: T.op(T.teal, .18),
-                ),
-                child: const Icon(LucideIcons.shieldCheck, color: T.teal, size: 24),
-              ),
-              const SizedBox(height: 10),
-              Text('Add this card?', style: T.text(17, w: T.w800)),
-              const SizedBox(height: 4),
-              Text(
-                '${_previewCard.name} will be linked to your wallet and your hardware key.',
-                textAlign: TextAlign.center,
-                style: T.text(12.5, color: T.white(.55)),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: Btn.text(
-                      'Cancel',
-                      variant: BtnVariant.glass,
-                      onTap: () => Navigator.pop(dCtx, false),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Btn.text(
-                      'Confirm',
-                      onTap: () => Navigator.pop(dCtx, true),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (ok != true || !mounted) return;
-
     final rnd = math.Random();
     final digits = _numCtrl.text.replaceAll(RegExp(r'\D'), '');
     final last4 = digits.length >= 4
@@ -1979,7 +2134,7 @@ class _AddCardStudioState extends State<_AddCardStudio> {
                     height: 4,
                     margin: EdgeInsets.only(right: n == 2 ? 0 : 6),
                     decoration: BoxDecoration(
-                      color: n <= _step ? T.teal : T.white(.15),
+                      color: n <= _step ? T.teal : T.trackMuted,
                       borderRadius: BorderRadius.circular(99),
                     ),
                   ),
@@ -1990,7 +2145,8 @@ class _AddCardStudioState extends State<_AddCardStudio> {
         ],
 
         if (_step == 0) ...[
-          Text('What do you want to add?', style: T.text(12.5, color: T.white(.55))),
+          Text('What do you want to add?',
+              style: T.text(12.5, color: T.inkMuted)),
           const SizedBox(height: 10),
           for (final item in [
             (
@@ -2039,10 +2195,10 @@ class _AddCardStudioState extends State<_AddCardStudio> {
                         width: 48,
                         height: 48,
                         decoration: BoxDecoration(
-                          color: T.op(T.teal, .18),
+                          color: T.skyPale,
                           borderRadius: BorderRadius.circular(16),
                         ),
-                        child: Icon(item.$2, color: T.teal, size: 22),
+                        child: Icon(item.$2, color: T.skyDeep, size: 22),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -2060,16 +2216,17 @@ class _AddCardStudioState extends State<_AddCardStudio> {
                                 const SizedBox(width: 6),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
+                                    horizontal: 7,
                                     vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: T.white(.1),
+                                    color: T.inputFill,
                                     borderRadius: BorderRadius.circular(99),
                                   ),
                                   child: Text(
                                     item.$5,
-                                    style: T.text(9, color: T.white(.6)),
+                                    style: T.text(9.5,
+                                        w: T.w600, color: T.inkMuted),
                                   ),
                                 ),
                               ],
@@ -2079,14 +2236,15 @@ class _AddCardStudioState extends State<_AddCardStudio> {
                               item.$4,
                               style: T.text(
                                 11.5,
-                                color: T.white(.5),
+                                color: T.inkMuted,
                                 height: 1.3,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      Icon(LucideIcons.chevronRight, size: 16, color: T.white(.3)),
+                      const Icon(LucideIcons.chevronRight,
+                          size: 16, color: T.inkFaint),
                     ],
                   ),
                 ),
@@ -2251,7 +2409,7 @@ class _AddCardStudioState extends State<_AddCardStudio> {
           ],
 
           if (_kind == 'virtual') ...[
-            Text('Material', style: T.text(11, color: T.white(.5))),
+            Text('Material', style: T.text(11, w: T.w600, color: T.inkMuted)),
             const SizedBox(height: 6),
             Row(
               children: [
@@ -2261,10 +2419,17 @@ class _AddCardStudioState extends State<_AddCardStudio> {
                       padding: EdgeInsets.only(right: key == 'emerald' ? 0 : 8),
                       child: GestureDetector(
                         onTap: () => setState(() => _material = key),
-                        child: Glass(
-                          radius: 14,
+                        child: Container(
                           padding: const EdgeInsets.all(6),
-                          fill: _material == key ? T.white(.18) : T.white(.05),
+                          decoration: BoxDecoration(
+                            color: _material == key
+                                ? T.op(T.tealPale, .55)
+                                : Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: _material == key ? T.teal : T.surfaceBorder,
+                            ),
+                          ),
                           child: Column(
                             children: [
                               Container(
@@ -2280,7 +2445,13 @@ class _AddCardStudioState extends State<_AddCardStudio> {
                                 ui_card.kMaterials[key]!.label.split(' ').first,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: T.text(10, color: T.white(.8)),
+                                style: T.text(
+                                  10,
+                                  w: T.w600,
+                                  color: _material == key
+                                      ? T.tealPressed
+                                      : T.inkMuted,
+                                ),
                               ),
                             ],
                           ),
@@ -2301,18 +2472,24 @@ class _AddCardStudioState extends State<_AddCardStudio> {
                       ),
                       child: GestureDetector(
                         onTap: () => setState(() => _network = net),
-                        child: Glass(
-                          kind: GlassKind.pill,
+                        child: Container(
                           height: 40,
-                          fill: _network == net ? T.teal : null,
-                          child: Center(
-                            child: Text(
-                              net.split(' ').first,
-                              style: T.text(
-                                12,
-                                w: T.w600,
-                                color: _network == net ? Colors.white : T.white(.6),
-                              ),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _network == net ? T.skyPale : T.inputFill,
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(
+                              color: _network == net
+                                  ? T.skyBorder
+                                  : Colors.transparent,
+                            ),
+                          ),
+                          child: Text(
+                            net.split(' ').first,
+                            style: T.text(
+                              12,
+                              w: T.w700,
+                              color: _network == net ? T.skyText : T.inkMuted,
                             ),
                           ),
                         ),
@@ -2324,10 +2501,11 @@ class _AddCardStudioState extends State<_AddCardStudio> {
             const SizedBox(height: 10),
             Row(
               children: [
-                Text('Spending limit: ', style: T.text(12, color: T.white(.6))),
+                Text('Spending limit: ',
+                    style: T.text(12, color: T.inkMuted)),
                 Text(
                   '₱${_limit.toStringAsFixed(0)}',
-                  style: T.text(12, w: T.w700),
+                  style: T.text(12, w: T.w700, color: T.ink),
                 ),
               ],
             ),
@@ -2337,7 +2515,7 @@ class _AddCardStudioState extends State<_AddCardStudio> {
               max: 20000,
               divisions: 39,
               activeColor: T.teal,
-              inactiveColor: T.white(.15),
+              inactiveColor: T.trackBg,
               onChanged: (v) => setState(() => _limit = v),
             ),
             Field(
@@ -2392,14 +2570,14 @@ class _AddCardStudioState extends State<_AddCardStudio> {
                     decoration: BoxDecoration(
                       border: i == _reviewRows.length - 1
                           ? null
-                          : Border(bottom: BorderSide(color: T.white(.1))),
+                          : const Border(bottom: BorderSide(color: T.divider)),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
                           _reviewRows[i].$1,
-                          style: T.text(12.5, color: T.white(.5)),
+                          style: T.text(12.5, color: T.inkSubtle),
                         ),
                         const SizedBox(width: 12),
                         Flexible(
@@ -2407,7 +2585,7 @@ class _AddCardStudioState extends State<_AddCardStudio> {
                             _reviewRows[i].$2,
                             textAlign: TextAlign.right,
                             overflow: TextOverflow.ellipsis,
-                            style: T.text(12.5, w: T.w600),
+                            style: T.text(12.5, w: T.w700),
                           ),
                         ),
                       ],
@@ -2427,16 +2605,15 @@ class _AddCardStudioState extends State<_AddCardStudio> {
                   _kind == 'bank'
                       ? 'Card number, CVV and PIN are encrypted and bound to your JCOP4 key. They never appear in plain text again.'
                       : 'Stored locally and encrypted on this device.',
-                  style: T.text(11, color: T.white(.5), height: 1.35),
+                  style: T.text(11, color: T.inkMuted, height: 1.35),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 16),
-          Btn.text(
-            'Add to wallet',
-            width: double.infinity,
-            onTap: _confirmDialog,
+          SlideToConfirm(
+            label: 'Slide to Bind & Add Card',
+            onConfirm: _confirmDialog,
           ),
         ],
 
@@ -2446,14 +2623,14 @@ class _AddCardStudioState extends State<_AddCardStudio> {
             child: Container(
               width: 80,
               height: 80,
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 shape: BoxShape.circle,
-                color: T.op(T.emerald400, .2),
+                color: T.tealPale,
               ),
               child: const Icon(
                 LucideIcons.check,
                 size: 40,
-                color: T.emerald300,
+                color: T.teal,
               ),
             ),
           ),
@@ -2467,7 +2644,7 @@ class _AddCardStudioState extends State<_AddCardStudio> {
           Text(
             'It\'s ready in your Cards tab.',
             textAlign: TextAlign.center,
-            style: T.text(13, color: T.white(.55)),
+            style: T.text(13, color: T.inkMuted),
           ),
           const SizedBox(height: 24),
           Btn.text(

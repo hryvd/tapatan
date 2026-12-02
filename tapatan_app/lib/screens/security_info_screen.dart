@@ -203,7 +203,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                                 Expanded(
                                   child: Row(
                                     children: [
-                                      const Icon(LucideIcons.shieldCheck, size: 20, color: Colors.white),
+                                      const Icon(LucideIcons.shieldCheck, size: 20, color: T.teal),
                                       const SizedBox(width: 6),
                                       Flexible(
                                         child: Text(
@@ -223,7 +223,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
-                              color: T.op(T.emerald, 0.18),
+                              color: T.tealPale,
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Row(
@@ -233,14 +233,14 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                                   width: 6,
                                   height: 6,
                                   decoration: const BoxDecoration(
-                                    color: T.emerald300,
+                                    color: T.tealBright,
                                     shape: BoxShape.circle,
                                   ),
                                 ),
                                 const SizedBox(width: 6),
                                 Text(
                                   'Protected',
-                                  style: T.text(11, w: T.w700, color: T.emerald300),
+                                  style: T.text(11, w: T.w700, color: T.tealPressed),
                                 ),
                               ],
                             ),
@@ -267,7 +267,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                                     size: const Size(72, 72),
                                     painter: _AccuracyRingPainter(
                                       progress: 0.947,
-                                      trackColor: T.white(0.10),
+                                      trackColor: T.trackBg,
                                       fillColor: T.teal,
                                     ),
                                   ),
@@ -276,11 +276,11 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                                     children: [
                                       Text(
                                         '94.7',
-                                        style: T.mono(16, w: T.w800, color: Colors.white),
+                                        style: T.mono(16, w: T.w800, color: T.ink),
                                       ),
                                       Text(
                                         '% acc.',
-                                        style: T.caption.copyWith(fontSize: 8, color: T.white(0.55)),
+                                        style: T.caption.copyWith(fontSize: 8.5, color: T.inkSubtle),
                                       ),
                                     ],
                                   ),
@@ -296,7 +296,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                                   const SizedBox(height: 2),
                                   Text(
                                     'PhishTank + UCI datasets · 80/20 split',
-                                    style: T.caption.copyWith(color: T.white(0.55), fontSize: 11),
+                                    style: T.caption.copyWith(color: T.inkMuted, fontSize: 11),
                                   ),
                                   const SizedBox(height: 8),
                                   Wrap(
@@ -317,9 +317,11 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                       const SizedBox(height: 14),
 
                       // ── Sub-tabs Pill Selector ─────────────────────────
-                      Glass(
-                        kind: GlassKind.pill,
-                        radius: 16,
+                      Container(
+                        decoration: BoxDecoration(
+                          color: T.trackBg,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
                         padding: const EdgeInsets.all(4),
                         child: Row(
                           children: [
@@ -381,15 +383,15 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                   Icon(
                     icon,
                     size: 14,
-                    color: active ? const Color(0xFF0F172A) : T.white(0.60),
+                    color: active ? T.ink : T.inkMuted,
                   ),
                   const SizedBox(width: 6),
                   Text(
                     label,
                     style: T.text(
                       12,
-                      w: active ? T.w700 : T.w500,
-                      color: active ? const Color(0xFF0F172A) : T.white(0.60),
+                      w: active ? T.w700 : T.w600,
+                      color: active ? T.ink : T.inkMuted,
                     ),
                   ),
                 ],
@@ -405,10 +407,10 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
-        color: T.white(0.08),
+        color: T.inputFill,
         borderRadius: BorderRadius.circular(999),
       ),
-      child: Text(label, style: T.caption.copyWith(color: T.white(0.80), fontSize: 10)),
+      child: Text(label, style: T.caption.copyWith(color: T.inkSub, fontSize: 10)),
     );
   }
 
@@ -429,7 +431,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                 'NFC Layer',
                 'ECDSA P-256',
                 LucideIcons.wifi,
-                const Color(0xFF60A5FA),
+                T.skyDeep,
               ),
             ),
             const SizedBox(width: 8),
@@ -439,7 +441,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                 'ML Layer',
                 'CNN-LSTM',
                 LucideIcons.brain,
-                const Color(0xFF34D399),
+                T.teal,
               ),
             ),
             const SizedBox(width: 8),
@@ -469,7 +471,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
             const SizedBox(height: 2),
             Text(
               'Phishing · Replay · Anomaly (all blocked)',
-              style: T.caption.copyWith(color: T.white(0.45)),
+              style: T.caption.copyWith(color: T.inkSubtle),
             ),
             const SizedBox(height: 16),
             _buildWeeklyThreatChart(),
@@ -501,14 +503,14 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
             const SizedBox(height: 2),
             Text(
               'Per-layer threat mitigation rate',
-              style: T.caption.copyWith(color: T.white(0.45)),
+              style: T.caption.copyWith(color: T.inkSubtle),
             ),
             const SizedBox(height: 14),
-            _layerProgressBar('NFC Hardware Layer (ECDSA)', 0.94, const Color(0xFF2563EB)),
+            _layerProgressBar('NFC Hardware Layer (ECDSA)', 0.94, T.skyDeep),
             const SizedBox(height: 10),
-            _layerProgressBar('CNN-LSTM Phishing Detection', 0.947, const Color(0xFF059669)),
+            _layerProgressBar('CNN-LSTM Phishing Detection', 0.947, T.teal),
             const SizedBox(height: 10),
-            _layerProgressBar('Combined Dual-Layer System', 0.991, const Color(0xFF7C3AED)),
+            _layerProgressBar('Combined Dual-Layer System', 0.991, T.cyan600),
           ],
         ),
       ),
@@ -532,12 +534,12 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: T.white(0.06),
+                    color: T.inputFill,
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
                     '${kStrideMatrix.where((s) => s.status == "Mitigated").length}/${kStrideMatrix.length} mitigated',
-                    style: T.mono(10, color: T.white(0.70)),
+                    style: T.mono(10, color: T.inkSub),
                   ),
                 ),
               ],
@@ -632,15 +634,15 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           children: [
             Row(
               children: [
-                const Icon(LucideIcons.info, size: 16, color: Color(0xFF60A5FA)),
+                const Icon(LucideIcons.info, size: 16, color: T.skyDeep),
                 const SizedBox(width: 8),
-                Text('Thesis Context', style: T.text(14, w: T.w700, color: Colors.white)),
+                Text('Thesis Context', style: T.text(14, w: T.w700, color: T.ink)),
               ],
             ),
             const SizedBox(height: 8),
             Text(
               'This system implements the thesis "A Dual-Layered Security Defense System for NFC-Based Hardware Key Online Banking using CNN-LSTM for Phishing Detection." It pairs physical NFC smart card credentials (Layer 1) with CNN-LSTM machine-learning heuristic validation (Layer 2) to eliminate single points of compromise.',
-              style: T.caption.copyWith(color: T.white(0.70), height: 1.45),
+              style: T.caption.copyWith(color: T.inkSub, height: 1.45),
             ),
           ],
         ),
@@ -667,10 +669,10 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1E3A8A).withValues(alpha: 0.40),
+                    color: T.skyPale,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(LucideIcons.creditCard, color: Color(0xFF60A5FA), size: 20),
+                  child: const Icon(LucideIcons.creditCard, color: T.skyDeep, size: 20),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -680,7 +682,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                       Text('JCOP4 J3R150 / Feitian A40CR', style: T.text(14, w: T.w700)),
                       Text(
                         'Java Card Hardware Secure Element',
-                        style: T.caption.copyWith(color: T.white(0.45)),
+                        style: T.caption.copyWith(color: T.inkSubtle),
                       ),
                     ],
                   ),
@@ -824,11 +826,15 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                     width: 44,
                     height: 32,
                     decoration: BoxDecoration(
-                      color: isActive ? T.teal : T.white(0.10),
+                      color: isActive ? T.teal : T.trackBg,
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Center(
-                      child: Icon(LucideIcons.creditCard, size: 18, color: Colors.white),
+                    child: Center(
+                      child: Icon(
+                        LucideIcons.creditCard,
+                        size: 18,
+                        color: isActive ? Colors.white : T.inkSubtle,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -849,27 +855,27 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                             const SizedBox(width: 6),
                             Badge2(
                               key.status,
-                              color: isActive ? T.emerald : T.white(0.2),
-                              textColor: isActive ? T.emerald300 : T.white(0.5),
+                              color: isActive ? T.teal : T.slate300,
+                              textColor: isActive ? T.tealPressed : T.inkMuted,
                               fontSize: 9,
                             ),
                           ],
                         ),
-                        Text(key.uid, style: T.mono(11, color: T.white(0.40))),
+                        Text(key.uid, style: T.mono(11, color: T.inkSubtle)),
                       ],
                     ),
                   ),
                   Icon(
                     expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
                     size: 16,
-                    color: T.white(0.50),
+                    color: T.inkMuted,
                   ),
                 ],
               ),
             ),
           ),
           if (expanded) ...[
-            Container(height: 1, color: T.white(0.08)),
+            Container(height: 1, color: T.divider),
             Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
@@ -883,9 +889,10 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                     children: [
                       if (isActive) ...[
                         Expanded(
-                          child: Btn(
+                          child: HoldButton(
                             variant: BtnVariant.danger,
-                            onTap: () {
+                            holdMs: 900,
+                            onConfirm: () {
                               setState(() {
                                 final i = _keys.indexWhere((k) => k.id == key.id);
                                 if (i >= 0) {
@@ -902,8 +909,11 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                               });
                               showToast(context, '${key.name} (${key.uid}) revoked');
                             },
+                            onShortTap: () => showToast(
+                                context, 'Press & hold to revoke key'),
                             padding: const EdgeInsets.symmetric(horizontal: 10),
-                            child: Text('Revoke', style: T.text(12, w: T.w600, color: T.red300)),
+                            child: Text('Hold · Revoke',
+                                style: T.text(12, w: T.w700, color: T.red500)),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -933,7 +943,8 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                               children: [
                                 const Icon(LucideIcons.rotateCcw, size: 14),
                                 const SizedBox(width: 4),
-                                Text('Rotate Key', style: T.text(12, w: T.w600, color: Colors.white)),
+                                Text('Rotate Key',
+                                    style: T.text(12, w: T.w700, color: T.skyText)),
                               ],
                             ),
                           ),
@@ -1006,18 +1017,18 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                       Text('CNN-LSTM Hybrid Model', style: T.text(14, w: T.w700)),
                       Text(
                         'Phishing URL & behavioral anomaly detection',
-                        style: T.caption.copyWith(color: T.white(0.45)),
+                        style: T.caption.copyWith(color: T.inkSubtle),
                       ),
                     ],
                   ),
                 ),
-                const Badge2('Live', color: T.emerald),
+                const Badge2('Live', color: T.teal, textColor: T.tealPressed),
               ],
             ),
             const SizedBox(height: 12),
             Text(
               'A CNN-LSTM hybrid: CNN extracts local lexical URL features; LSTM models sequential transaction dependencies. Trained on PhishTank + UCI phishing datasets (80/20 stratified split). Targets >90% accuracy with FPR <5% and latency <500 ms.',
-              style: T.caption.copyWith(color: T.white(0.70), height: 1.45),
+              style: T.caption.copyWith(color: T.inkSub, height: 1.45),
             ),
           ],
         ),
@@ -1039,7 +1050,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                   child: Text('Model Architecture', style: T.text(14, w: T.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
                 const SizedBox(width: 8),
-                Text('6-Stage Pipeline', style: T.mono(10, color: T.white(0.45))),
+                Text('6-Stage Pipeline', style: T.mono(10, color: T.inkSubtle)),
               ],
             ),
             const SizedBox(height: 12),
@@ -1047,29 +1058,29 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(child: _archNode('Input', 'URL / Feat', LucideIcons.database, const Color(0xFF94A3B8))),
+                  Expanded(child: _archNode('Input', 'URL / Feat', LucideIcons.database, T.inkSub)),
                   _archArrow(),
-                  Expanded(child: _archNode('Conv1D', 'Local feat', LucideIcons.layers, const Color(0xFF60A5FA))),
+                  Expanded(child: _archNode('Conv1D', 'Local feat', LucideIcons.layers, T.skyDeep)),
                   _archArrow(),
-                  Expanded(child: _archNode('MaxPool', 'Downsample', LucideIcons.layers, const Color(0xFF60A5FA))),
+                  Expanded(child: _archNode('MaxPool', 'Downsample', LucideIcons.layers, T.skyText)),
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
               child: Center(
-                child: Icon(LucideIcons.arrowDown, size: 13, color: T.white(0.35)),
+                child: Icon(LucideIcons.arrowDown, size: 13, color: T.inkFaint),
               ),
             ),
             IntrinsicHeight(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(child: _archNode('LSTM', 'Sequences', LucideIcons.gitBranch, const Color(0xFF34D399))),
+                  Expanded(child: _archNode('LSTM', 'Sequences', LucideIcons.gitBranch, T.teal)),
                   _archArrow(),
-                  Expanded(child: _archNode('Dense', 'Classify', LucideIcons.cpu, const Color(0xFFA78BFA))),
+                  Expanded(child: _archNode('Dense', 'Classify', LucideIcons.cpu, T.cyan600)),
                   _archArrow(),
-                  Expanded(child: _archNode('Output', 'Safe/Phish', LucideIcons.target, const Color(0xFFFBBF24))),
+                  Expanded(child: _archNode('Output', 'Safe/Phish', LucideIcons.target, T.amberText)),
                 ],
               ),
             ),
@@ -1085,11 +1096,11 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: _metricSquareCard('Accuracy', '94.7%', 'Target: >90%', LucideIcons.target, const Color(0xFF60A5FA)),
+              child: _metricSquareCard('Accuracy', '94.7%', 'Target: >90%', LucideIcons.target, T.skyDeep),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _metricSquareCard('Precision', '93.2%', 'PhishTank + UCI', LucideIcons.award, const Color(0xFF34D399)),
+              child: _metricSquareCard('Precision', '93.2%', 'PhishTank + UCI', LucideIcons.award, T.teal),
             ),
           ],
         ),
@@ -1100,11 +1111,11 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: _metricSquareCard('Recall', '95.1%', 'FPR < 5% target', LucideIcons.activity, const Color(0xFFA78BFA)),
+              child: _metricSquareCard('Recall', '95.1%', 'FPR < 5% target', LucideIcons.activity, T.cyan600),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _metricSquareCard('F1 Score', '94.1%', 'Harmonic mean', LucideIcons.barChart2, const Color(0xFFFB923C)),
+              child: _metricSquareCard('F1 Score', '94.1%', 'Harmonic mean', LucideIcons.barChart2, T.amberText),
             ),
           ],
         ),
@@ -1117,11 +1128,11 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: _metricMiniCard('96.3%', 'AUC-ROC', 'Metric', LucideIcons.trendingUp, const Color(0xFF22D3EE))),
+            Expanded(child: _metricMiniCard('96.3%', 'AUC-ROC', 'Metric', LucideIcons.trendingUp, T.skyDeep)),
             const SizedBox(width: 8),
-            Expanded(child: _metricMiniCard('<500ms', 'Latency', 'Target met', LucideIcons.zap, const Color(0xFFFCD34D))),
+            Expanded(child: _metricMiniCard('<500ms', 'Latency', 'Target met', LucideIcons.zap, T.amberText)),
             const SizedBox(width: 8),
-            Expanded(child: _metricMiniCard('42+', 'Features', 'Engineered', LucideIcons.eye, const Color(0xFFF472B6))),
+            Expanded(child: _metricMiniCard('42+', 'Features', 'Engineered', LucideIcons.eye, T.teal)),
           ],
         ),
       ),
@@ -1137,15 +1148,15 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           children: [
             Text('CNN-LSTM vs. Baselines', style: T.text(14, w: T.w700)),
             const SizedBox(height: 2),
-            Text('Based on Gurung et al. (2023) comparison', style: T.caption.copyWith(color: T.white(0.45))),
+            Text('Based on Gurung et al. (2023) comparison', style: T.caption.copyWith(color: T.inkSubtle)),
             const SizedBox(height: 14),
-            _baselineBar('CNN-LSTM', 94.7, const Color(0xFF2563EB)),
+            _baselineBar('CNN-LSTM', 94.7, T.skyDeep),
             const SizedBox(height: 10),
-            _baselineBar('Random Forest', 70.0, const Color(0xFF059669)),
+            _baselineBar('Random Forest', 70.0, T.teal),
             const SizedBox(height: 10),
-            _baselineBar('Logistic Reg.', 62.3, const Color(0xFF7C3AED)),
+            _baselineBar('Logistic Reg.', 62.3, T.cyan600),
             const SizedBox(height: 10),
-            _baselineBar('Naive Bayes', 58.4, const Color(0xFFD97706)),
+            _baselineBar('Naive Bayes', 58.4, T.amber500),
           ],
         ),
       ),
@@ -1161,7 +1172,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           children: [
             Text('Top Detection Features', style: T.text(14, w: T.w700)),
             const SizedBox(height: 2),
-            Text('What the model weights most heavily', style: T.caption.copyWith(color: T.white(0.45))),
+            Text('What the model weights most heavily', style: T.caption.copyWith(color: T.inkSubtle)),
             const SizedBox(height: 14),
             _featureBar('URL lexical features', 89, const Color(0xFF38BDF8)),
             const SizedBox(height: 8),
@@ -1232,79 +1243,79 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                   Expanded(
                     child: Text('STRIDE Threat Resistance', style: T.text(14, w: T.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
-                  const SizedBox(width: 8),
-                  Text('Table 3.1', style: T.mono(10, color: T.white(0.40))),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                'Tap any row to view mitigation detail',
-                style: T.caption.copyWith(color: T.white(0.45)),
-              ),
-            ),
-            const SizedBox(height: 8),
-            for (int i = 0; i < kStrideMatrix.length; i++) ...[
-              _buildStrideRow(kStrideMatrix[i], i),
-            ],
-          ],
-        ),
-      ),
-
-      const SizedBox(height: 14),
-
-      // Thesis Research Targets
-      Glass(
-        kind: GlassKind.tint,
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(LucideIcons.award, size: 18, color: T.amber300),
                 const SizedBox(width: 8),
-                Text('Thesis Research Targets', style: T.text(14, w: T.w700)),
+                Text('Table 3.1', style: T.mono(10, color: T.inkSubtle)),
               ],
             ),
-            const SizedBox(height: 12),
-            _targetRow('ML Accuracy', '> 90%', '94.7%', true),
-            _targetRow('False Positive Rate', '< 5%', '~4.9%', true),
-            _targetRow('End-to-end Latency', '< 500 ms', '< 500 ms', true),
-            _targetRow('SUS Usability Score', '≥ 68', 'Pending (10–15 cohort)', null),
-          ],
-        ),
-      ),
-
-      const SizedBox(height: 14),
-
-      // Model Last Retrained Card
-      Glass(
-        kind: GlassKind.glass,
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            const Icon(LucideIcons.rotateCcw, size: 18, color: T.emerald300),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Model Retrained & Validated', style: T.text(13, w: T.w600)),
-                  Text(
-                    'PhishTank + UCI datasets · Stratified k-fold',
-                    style: T.caption.copyWith(color: T.white(0.45)),
-                  ),
-                ],
-              ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              'Tap any row to view mitigation detail',
+              style: T.caption.copyWith(color: T.inkMuted),
             ),
-            const Badge2('Current', color: T.emerald),
+          ),
+          const SizedBox(height: 8),
+          for (int i = 0; i < kStrideMatrix.length; i++) ...[
+            _buildStrideRow(kStrideMatrix[i], i),
           ],
-        ),
+        ],
       ),
-    ];
-  }
+    ),
+
+    const SizedBox(height: 14),
+
+    // Thesis Research Targets
+    Glass(
+      kind: GlassKind.tint,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(LucideIcons.award, size: 18, color: T.amberText),
+              const SizedBox(width: 8),
+              Text('Thesis Research Targets', style: T.text(14, w: T.w700)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _targetRow('ML Accuracy', '> 90%', '94.7%', true),
+          _targetRow('False Positive Rate', '< 5%', '~4.9%', true),
+          _targetRow('End-to-end Latency', '< 500 ms', '< 500 ms', true),
+          _targetRow('SUS Usability Score', '≥ 68', 'Pending (10–15 cohort)', null),
+        ],
+      ),
+    ),
+
+    const SizedBox(height: 14),
+
+    // Model Last Retrained Card
+    Glass(
+      kind: GlassKind.glass,
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          const Icon(LucideIcons.rotateCcw, size: 18, color: T.teal),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Model Retrained & Validated', style: T.text(13, w: T.w600)),
+                Text(
+                  'PhishTank + UCI datasets · Stratified k-fold',
+                  style: T.caption.copyWith(color: T.inkSubtle),
+                ),
+              ],
+            ),
+          ),
+          const Badge2('Current', color: T.teal, textColor: T.tealPressed),
+        ],
+      ),
+    ),
+  ];
+}
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -1314,7 +1325,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
 
     return Column(
       children: [
-        Container(height: 1, color: T.white(0.06)),
+        Container(height: 1, color: T.divider),
         PressScale(
           onTap: () {
             setState(() {
@@ -1329,7 +1340,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                   width: 6,
                   height: 6,
                   decoration: BoxDecoration(
-                    color: isMitigated ? T.emerald300 : T.amber300,
+                    color: isMitigated ? T.teal : T.amber500,
                     shape: BoxShape.circle,
                   ),
                 ),
@@ -1343,10 +1354,10 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                             decoration: BoxDecoration(
-                              color: T.white(0.06),
+                              color: T.inputFill,
                               borderRadius: BorderRadius.circular(4),
                             ),
-                            child: Text(s.threat, style: T.mono(9, color: T.white(0.60))),
+                            child: Text(s.threat, style: T.mono(9, w: T.w700, color: T.inkSub)),
                           ),
                           const SizedBox(width: 6),
                           Flexible(
@@ -1354,7 +1365,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                               s.layer,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: T.caption.copyWith(color: T.white(0.40), fontSize: 10),
+                              style: T.caption.copyWith(color: T.inkSubtle, fontSize: 10),
                             ),
                           ),
                         ],
@@ -1362,7 +1373,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                       const SizedBox(height: 2),
                       Text(
                         s.vector,
-                        style: T.text(12, w: T.w500, color: Colors.white),
+                        style: T.text(12, w: T.w600, color: T.ink),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -1372,8 +1383,8 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                 const SizedBox(width: 8),
                 Badge2(
                   s.status,
-                  color: isMitigated ? T.emerald : T.amber500,
-                  textColor: isMitigated ? T.emerald300 : T.amber300,
+                  color: isMitigated ? T.teal : T.amber500,
+                  textColor: isMitigated ? T.tealPressed : T.amberText,
                   fontSize: 9,
                 ),
               ],
@@ -1384,7 +1395,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.fromLTRB(26, 6, 16, 12),
-            color: T.white(0.04),
+            color: T.inputFill,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1393,7 +1404,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                 Expanded(
                   child: Text(
                     s.note,
-                    style: T.caption.copyWith(color: T.white(0.70), height: 1.4),
+                    style: T.caption.copyWith(color: T.inkSub, height: 1.4),
                   ),
                 ),
               ],
@@ -1423,14 +1434,14 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: T.caption.copyWith(fontSize: 10.5, fontWeight: FontWeight.w600, color: T.white(0.72)),
+            style: T.caption.copyWith(fontSize: 10.5, fontWeight: FontWeight.w600, color: T.inkSub),
           ),
           Text(
             sub,
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: T.caption.copyWith(fontSize: 8.5, color: T.white(0.45)),
+            style: T.caption.copyWith(fontSize: 8.5, color: T.inkSubtle),
           ),
         ],
       ),
@@ -1453,8 +1464,8 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
             child: Text(val, style: T.mono(20, w: T.w800, color: color)),
           ),
           const SizedBox(height: 2),
-          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: T.text(12, w: T.w600, color: Colors.white)),
-          Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: T.caption.copyWith(fontSize: 9.5, color: T.white(0.45))),
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: T.text(12, w: T.w600, color: T.ink)),
+          Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: T.caption.copyWith(fontSize: 9.5, color: T.inkSubtle)),
         ],
       ),
     );
@@ -1474,7 +1485,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           const SizedBox(height: 2),
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(label, style: T.caption.copyWith(fontSize: 10, color: T.white(0.60))),
+            child: Text(label, style: T.caption.copyWith(fontSize: 10, color: T.inkMuted)),
           ),
         ],
       ),
@@ -1485,16 +1496,16 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: T.white(0.06),
+        color: T.inputFill,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(label, style: T.caption.copyWith(fontSize: 9, color: T.white(0.45))),
+          Text(label, style: T.caption.copyWith(fontSize: 9, color: T.inkSubtle)),
           const SizedBox(height: 2),
-          Text(value, style: T.text(11, w: T.w600, color: Colors.white)),
+          Text(value, style: T.text(11, w: T.w600, color: T.ink)),
         ],
       ),
     );
@@ -1506,7 +1517,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: T.white(0.05),
+          color: T.inputFill,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
@@ -1515,7 +1526,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
             Text(icon, style: const TextStyle(fontSize: 14)),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(text, style: T.caption.copyWith(color: T.white(0.75), height: 1.35)),
+              child: Text(text, style: T.caption.copyWith(color: T.inkSub, height: 1.35)),
             ),
           ],
         ),
@@ -1533,7 +1544,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
             width: 24,
             height: 24,
             decoration: BoxDecoration(
-              color: T.op(color, 0.25),
+              color: T.op(color, 0.16),
               shape: BoxShape.circle,
             ),
             child: Center(
@@ -1545,8 +1556,8 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: T.text(12, w: T.w600, color: Colors.white)),
-                Text(desc, style: T.caption.copyWith(color: T.white(0.50), fontSize: 10.5)),
+                Text(title, style: T.text(12, w: T.w700, color: T.ink)),
+                Text(desc, style: T.caption.copyWith(color: T.inkMuted, fontSize: 10.5)),
               ],
             ),
           ),
@@ -1574,7 +1585,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           const SizedBox(height: 1),
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(sub, style: T.caption.copyWith(fontSize: 8.5, color: T.white(0.50)), textAlign: TextAlign.center),
+            child: Text(sub, style: T.caption.copyWith(fontSize: 8.5, color: T.inkMuted), textAlign: TextAlign.center),
           ),
         ],
       ),
@@ -1582,9 +1593,9 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
   }
 
   static Widget _archArrow() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Icon(LucideIcons.arrowRight, size: 12, color: T.white(0.30)),
+    return const Padding(
+      padding: EdgeInsets.symmetric(horizontal: 4),
+      child: Icon(LucideIcons.arrowRight, size: 12, color: T.inkFaint),
     );
   }
 
@@ -1596,7 +1607,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(
-              child: Text(title, style: T.caption.copyWith(color: T.white(0.70)), maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(title, style: T.caption.copyWith(color: T.inkSub), maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
             const SizedBox(width: 8),
             Text('${(val * 100).toStringAsFixed(1)}%', style: T.mono(11, w: T.w700, color: color)),
@@ -1608,7 +1619,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           child: LinearProgressIndicator(
             value: val,
             minHeight: 5,
-            backgroundColor: T.white(0.10),
+            backgroundColor: T.trackBg,
             valueColor: AlwaysStoppedAnimation<Color>(color),
           ),
         ),
@@ -1623,7 +1634,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(
-              child: Text(model, style: T.caption.copyWith(color: T.white(0.75)), maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(model, style: T.caption.copyWith(color: T.inkSub), maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
             const SizedBox(width: 8),
             Text('$acc%', style: T.mono(11, w: T.w700, color: color)),
@@ -1635,7 +1646,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           child: LinearProgressIndicator(
             value: acc / 100,
             minHeight: 6,
-            backgroundColor: T.white(0.10),
+            backgroundColor: T.trackBg,
             valueColor: AlwaysStoppedAnimation<Color>(color),
           ),
         ),
@@ -1650,10 +1661,10 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(
-              child: Text(name, style: T.caption.copyWith(color: T.white(0.70)), maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(name, style: T.caption.copyWith(color: T.inkSub), maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
             const SizedBox(width: 8),
-            Text('$pct%', style: T.mono(11, w: T.w700, color: Colors.white)),
+            Text('$pct%', style: T.mono(11, w: T.w700, color: T.ink)),
           ],
         ),
         const SizedBox(height: 3),
@@ -1662,7 +1673,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           child: LinearProgressIndicator(
             value: pct / 100,
             minHeight: 4,
-            backgroundColor: T.white(0.10),
+            backgroundColor: T.trackBg,
             valueColor: AlwaysStoppedAnimation<Color>(color),
           ),
         ),
@@ -1674,7 +1685,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: T.white(0.06),
+        color: T.inputFill,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
@@ -1683,12 +1694,12 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(name, style: T.text(12, w: T.w600, color: Colors.white)),
-                Text(desc, style: T.caption.copyWith(color: T.white(0.45), fontSize: 10)),
+                Text(name, style: T.text(12, w: T.w600, color: T.ink)),
+                Text(desc, style: T.caption.copyWith(color: T.inkSubtle, fontSize: 10)),
               ],
             ),
           ),
-          Badge2(tag, color: T.teal, textColor: Colors.white, fontSize: 9),
+          Badge2(tag, color: T.teal, textColor: T.tealPressed, fontSize: 9),
         ],
       ),
     );
@@ -1698,13 +1709,13 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 8),
       decoration: BoxDecoration(
-        color: T.white(0.06),
+        color: T.inputFill,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         children: [
-          Text(value, style: T.mono(12, w: T.w700, color: Colors.white)),
-          Text(label, style: T.caption.copyWith(fontSize: 9, color: T.white(0.45))),
+          Text(value, style: T.mono(12, w: T.w700, color: T.ink)),
+          Text(label, style: T.caption.copyWith(fontSize: 9, color: T.inkSubtle)),
         ],
       ),
     );
@@ -1716,7 +1727,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: T.white(0.05),
+          color: Colors.white.withValues(alpha: .72),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
@@ -1726,8 +1737,8 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label, style: T.text(12, w: T.w600, color: Colors.white)),
-                  Text('Target: $target', style: T.caption.copyWith(color: T.white(0.45), fontSize: 9.5)),
+                  Text(label, style: T.text(12, w: T.w600, color: T.ink)),
+                  Text('Target: $target', style: T.caption.copyWith(color: T.inkSubtle, fontSize: 9.5)),
                 ],
               ),
             ),
@@ -1735,12 +1746,12 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(achieved, style: T.mono(11, w: T.w600, color: T.white(0.85))),
+                Text(achieved, style: T.mono(11, w: T.w700, color: T.ink)),
                 const SizedBox(width: 6),
                 if (met == true)
-                  const Icon(LucideIcons.checkCircle, size: 14, color: T.emerald300)
+                  const Icon(LucideIcons.checkCircle, size: 14, color: T.teal)
                 else
-                  const Icon(LucideIcons.clock, size: 14, color: T.amber300),
+                  const Icon(LucideIcons.clock, size: 14, color: T.amber500),
               ],
             ),
           ],
@@ -1757,10 +1768,10 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
         children: [
           SizedBox(
             width: 120,
-            child: Text(label, style: T.caption.copyWith(color: T.white(0.50), fontSize: 11)),
+            child: Text(label, style: T.caption.copyWith(color: T.inkSubtle, fontSize: 11)),
           ),
           Expanded(
-            child: Text(value, style: T.text(12, w: T.w500, color: Colors.white)),
+            child: Text(value, style: T.text(12, w: T.w600, color: T.ink)),
           ),
         ],
       ),
@@ -1776,14 +1787,14 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             decoration: BoxDecoration(
-              color: T.white(0.08),
+              color: T.skyPale,
               borderRadius: BorderRadius.circular(6),
             ),
-            child: Text(code, style: T.mono(10, w: T.w700, color: T.teal)),
+            child: Text(code, style: T.mono(10, w: T.w700, color: T.skyDeep)),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(desc, style: T.caption.copyWith(color: T.white(0.70), fontSize: 11)),
+            child: Text(desc, style: T.caption.copyWith(color: T.inkSub, fontSize: 11)),
           ),
         ],
       ),
@@ -1796,7 +1807,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
       children: [
         Container(width: 8, height: 8, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
         const SizedBox(width: 4),
-        Text(label, style: T.caption.copyWith(color: T.white(0.50), fontSize: 10)),
+        Text(label, style: T.caption.copyWith(color: T.inkMuted, fontSize: 10)),
       ],
     );
   }
@@ -1840,7 +1851,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
               const SizedBox(height: 6),
               Text(
                 day['d'] as String,
-                style: T.caption.copyWith(fontSize: 10, color: T.white(0.40)),
+                style: T.caption.copyWith(fontSize: 10, color: T.inkSubtle),
               ),
             ],
           );
@@ -1864,10 +1875,10 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
 
   Widget _buildAuthTiersTable() {
     const tiers = [
-      {'tier': 'Micro', 'amt': '< ₱100', 'auth': 'Tap-and-go (zero-PIN)', 'c': T.emerald},
-      {'tier': 'Low', 'amt': '₱100–₱500', 'auth': 'Card tap (counter check)', 'c': T.teal},
-      {'tier': 'Medium', 'amt': '₱500–₱5000', 'auth': 'Card + on-card PIN verify', 'c': T.amber500},
-      {'tier': 'High', 'amt': '> ₱5000', 'auth': 'Card + PIN + OTP auth', 'c': T.red400},
+      {'tier': 'Micro', 'amt': '< ₱100', 'auth': 'Tap-and-go (zero-PIN)', 'c': T.teal},
+      {'tier': 'Low', 'amt': '₱100–₱500', 'auth': 'Card tap (counter check)', 'c': T.skyDeep},
+      {'tier': 'Medium', 'amt': '₱500–₱5000', 'auth': 'Card + on-card PIN verify', 'c': T.amberText},
+      {'tier': 'High', 'amt': '> ₱5000', 'auth': 'Card + PIN + OTP auth', 'c': T.red500},
     ];
 
     return Column(
@@ -1893,12 +1904,12 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
               const SizedBox(width: 8),
               SizedBox(
                 width: 80,
-                child: Text(t['amt'] as String, style: T.mono(10.5, color: Colors.white)),
+                child: Text(t['amt'] as String, style: T.mono(10.5, color: T.ink)),
               ),
               Expanded(
                 child: Text(
                   t['auth'] as String,
-                  style: T.caption.copyWith(color: T.white(0.70), fontSize: 10.5),
+                  style: T.caption.copyWith(color: T.inkSub, fontSize: 10.5),
                 ),
               ),
             ],

@@ -133,7 +133,7 @@ class _JcopTapOverlayState extends State<JcopTapOverlay>
   Widget build(BuildContext context) {
     final isError = widget.step == JcopAuthStep.error;
     final isSuccess = widget.step == JcopAuthStep.success;
-    final tone = isError ? T.red400 : (isSuccess ? T.emerald400 : T.teal);
+    final tone = isError ? T.red500 : (isSuccess ? T.teal : T.skyDeep);
 
     return Material(
       type: MaterialType.transparency,
@@ -152,7 +152,7 @@ class _JcopTapOverlayState extends State<JcopTapOverlay>
                   const SizedBox(height: 14),
                   Text(
                     'ISO 14443-4 · JCOP4 J3R150',
-                    style: T.mono(11, color: T.white(.45), ls: 1.1),
+                    style: T.mono(11, w: T.w700, color: T.skyDeep, ls: 1.1),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -174,7 +174,7 @@ class _JcopTapOverlayState extends State<JcopTapOverlay>
                     textAlign: TextAlign.center,
                     style: T.text(
                       12.5,
-                      color: isError ? T.red300 : T.white(.55),
+                      color: isError ? T.red500 : T.inkMuted,
                       height: 1.4,
                     ),
                   ),
@@ -255,10 +255,13 @@ class _JcopTapOverlayState extends State<JcopTapOverlay>
                                 children: [
                                   i + 1 < widget.step.stepIndex
                                       ? const Icon(LucideIcons.check,
-                                          size: 14, color: T.emerald400)
-                                      : const SizedBox(
+                                          size: 14, color: T.teal)
+                                      : SizedBox(
                                           width: 14,
-                                          child: Center(child: Text('›'))),
+                                          child: Center(
+                                              child: Text('›',
+                                                  style: T.text(12,
+                                                      color: T.inkFaint)))),
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
@@ -266,17 +269,17 @@ class _JcopTapOverlayState extends State<JcopTapOverlay>
                                       style: T.mono(
                                         11.5,
                                         color: i + 1 < widget.step.stepIndex
-                                            ? T.emerald400
+                                            ? T.teal
                                             : i + 1 == widget.step.stepIndex
-                                                ? T.teal
-                                                : T.white(.35),
+                                                ? T.skyDeep
+                                                : T.inkFaint,
                                       ),
                                     ),
                                   ),
                                   if (i + 1 < widget.step.stepIndex)
                                     Text('9000',
                                         style:
-                                            T.mono(11, color: T.white(.40))),
+                                            T.mono(11, color: T.tealPressed)),
                                 ],
                               ),
                             ),
@@ -285,12 +288,13 @@ class _JcopTapOverlayState extends State<JcopTapOverlay>
                     ),
                   if (isSuccess && widget.successDetail != null)
                     Glass(
+                      kind: GlassKind.tint,
                       radius: 18,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 10),
                       child: Text(
                         widget.successDetail!,
-                        style: T.mono(11, color: Colors.white),
+                        style: T.mono(11, w: T.w600, color: T.ink),
                         textAlign: TextAlign.center,
                       ),
                     ),

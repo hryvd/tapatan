@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../services/account_backend_service.dart';
 import '../services/nfc_service.dart';
+import '../ui/tapat_card_3d.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import '../utils/lucide_icons.dart';
@@ -14,6 +15,13 @@ import '../utils/lucide_icons.dart';
 class NfcUnlockScreen extends StatefulWidget {
   final String userName;
   final String cardId;
+  final String? userEmail;
+  final String? userHandle;
+  final double? userBalance;
+  final int accountSlot;
+  final bool singleTapAutoLock;
+  final ValueChanged<Map<String, dynamic>>? onActivatedCard;
+  final ValueChanged<Map<String, dynamic>>? onPosSpendReconciled;
   final VoidCallback onUnlocked;
   final VoidCallback onBack;
 
@@ -21,6 +29,13 @@ class NfcUnlockScreen extends StatefulWidget {
     super.key,
     required this.userName,
     required this.cardId,
+    this.userEmail,
+    this.userHandle,
+    this.userBalance,
+    this.accountSlot = 0,
+    this.singleTapAutoLock = false,
+    this.onActivatedCard,
+    this.onPosSpendReconciled,
     required this.onUnlocked,
     required this.onBack,
   });
@@ -139,7 +154,19 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
       _apduStep = 0;
     });
 
-    final result = await NfcService.readCardIdentity();
+    final useWalletActivation =
+        widget.userEmail != null && widget.userEmail!.isNotEmpty;
+    final result = useWalletActivation
+        ? await NfcService.activateCardWallet(
+            cardId: widget.cardId,
+            email: widget.userEmail!,
+            handle: widget.userHandle ?? '',
+            balance: widget.userBalance ?? 0.0,
+            accountSlot: widget.accountSlot,
+            singleTapAutoLock: widget.singleTapAutoLock,
+            pinVerified: true,
+          )
+        : await NfcService.readCardIdentity();
     if (!mounted || _actionCompleted) return;
 
     if (result['success'] == true) {
@@ -152,6 +179,13 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
           'Card mismatch ($tappedCardId) — expected card bound to ${widget.userName}.',
         );
         return;
+      }
+
+      if (((result['reconciledPosSpendCentavos'] as num?)?.toInt() ?? 0) > 0) {
+        widget.onPosSpendReconciled?.call(result);
+      }
+      if (useWalletActivation) {
+        widget.onActivatedCard?.call(result);
       }
 
       _actionCompleted = true;
@@ -224,12 +258,13 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
 
   @override
   Widget build(BuildContext context) {
+    final handle = AccountRecord.deriveHandle(widget.userName, '');
     if (_phase == _UnlockPhase.pin) {
       return Material(
         type: MaterialType.transparency,
         child: ClipRect(
           child: Container(
-            color: T.blk(.7),
+            color: T.inkOp(.38),
             alignment: Alignment.bottomCenter,
             child: Glass(
               kind: GlassKind.strong,
@@ -237,68 +272,87 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
                   const BorderRadius.vertical(top: Radius.circular(T.rSheet)),
               padding: EdgeInsets.fromLTRB(
                   20, 10, 20, MediaQuery.of(context).padding.bottom + 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 36,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 12),
-                    decoration: BoxDecoration(
-                      color: T.white(.3),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Tap ready',
-                          style: T.text(17, w: T.w700)),
-                      GlassIconBtn(
-                        icon: LucideIcons.x,
-                        onTap: widget.onBack,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Enter your PIN or tap your card. Either one is enough.',
-                    style: T.text(12.5, color: T.white(.55)),
-                  ),
-                  PinDots(n: _pin.length, max: 6),
-                  if (_pinError.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(
-                        _pinError,
-                        textAlign: TextAlign.center,
-                        style: T.text(12, color: T.red400),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: T.slate300,
+                        borderRadius: BorderRadius.circular(99),
                       ),
                     ),
-                  Numpad(
-                    value: _pin,
-                    max: 6,
-                    onChanged: (v) {
-                      if (_pinChecking) return;
-                      setState(() {
-                        _pin = v;
-                        _pinError = '';
-                      });
-                      if (v.length == 6) _verifyPinAndProceed();
-                    },
-                  ),
-                  const SizedBox(height: 14),
-                  if (_pinChecking)
-                    Center(
-                      child: Text('Verifying...',
-                          style: T.text(13, color: T.white(.55))),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Tap ready', style: T.text(17, w: T.w800)),
+                        GlassIconBtn(
+                          icon: LucideIcons.x,
+                          onTap: widget.onBack,
+                        ),
+                      ],
                     ),
-                  const SizedBox(height: 10),
-                  LinkText(
-                    'Tap card instead',
-                    onTap: _skipPinToNfc,
-                  ),
-                ],
+                    const SizedBox(height: 10),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 238),
+                      child: TapatCard3D(
+                        compact: true,
+                        handle: handle,
+                        holder: widget.userName.isNotEmpty
+                            ? widget.userName.toUpperCase()
+                            : null,
+                        litPads: _pin.length,
+                        nfcActive: true,
+                        chipError: _pinError.isNotEmpty,
+                        badge: 'WAITING FOR TAP',
+                        interactive: false,
+                        onTap: _skipPinToNfc,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Enter your PIN or tap your card. Either one is enough.',
+                      textAlign: TextAlign.center,
+                      style: T.text(12, color: T.inkMuted),
+                    ),
+                    PinDots(n: _pin.length, max: 6),
+                    if (_pinError.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          _pinError,
+                          textAlign: TextAlign.center,
+                          style: T.text(12, color: T.red500),
+                        ),
+                      ),
+                    Numpad(
+                      value: _pin,
+                      max: 6,
+                      onChanged: (v) {
+                        if (_pinChecking) return;
+                        setState(() {
+                          _pin = v;
+                          _pinError = '';
+                        });
+                        if (v.length == 6) _verifyPinAndProceed();
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    if (_pinChecking)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text('Verifying...',
+                            style: T.text(12.5, color: T.inkMuted)),
+                      ),
+                    LinkText(
+                      'Tap card instead',
+                      onTap: _skipPinToNfc,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -306,10 +360,10 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
       );
     }
 
-    // Phase scan / verify / ok / fail — 1:1 NfcTap Overlays styling
+    // Phase scan / verify / ok / fail — v2.0 light frosted APDU stage
     final isFail = _phase == _UnlockPhase.fail;
     final isOk = _phase == _UnlockPhase.ok;
-    final tone = isFail ? T.red400 : (isOk ? T.emerald400 : T.teal);
+    final tone = isFail ? T.red500 : (isOk ? T.teal : T.skyDeep);
     final headline = isOk
         ? 'Card Armed ✓'
         : isFail
@@ -322,7 +376,7 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
       type: MaterialType.transparency,
       child: ClipRect(
         child: Container(
-          color: T.op(T.bg, .98),
+          color: T.op(T.bg, .96),
           padding: EdgeInsets.fromLTRB(
             24,
             MediaQuery.of(context).padding.top + 20,
@@ -336,7 +390,7 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
                   const SizedBox(height: 16),
                   Text(
                     'ISO 14443-4 · JCOP4 J3R150',
-                    style: T.mono(11, color: T.white(.45), ls: 1.1),
+                    style: T.mono(11, w: T.w700, color: T.skyDeep, ls: 1.1),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -468,22 +522,23 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
                       style: T.mono(
                         11.5,
                         color: i < _apduStep
-                            ? T.emerald400
+                            ? T.teal
                             : i == _apduStep
-                                ? T.teal
-                                : T.white(.3),
+                                ? T.skyDeep
+                                : T.inkFaint,
                       ),
                       child: Row(
                         children: [
                           i < _apduStep
                               ? const Icon(LucideIcons.check,
-                                  size: 14, color: T.emerald400)
+                                  size: 14, color: T.teal)
                               : const SizedBox(
                                   width: 14, child: Center(child: Text('›'))),
                           const SizedBox(width: 8),
                           Expanded(child: Text(_apduSteps[i])),
                           if (i < _apduStep)
-                            Text('9000', style: T.mono(11.5, color: T.white(.4))),
+                            Text('9000',
+                                style: T.mono(11.5, color: T.tealPressed)),
                         ],
                       ),
                     ),
@@ -511,12 +566,12 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
                 ? _errorMsg
                 : 'SW 0x6982 · SECURITY_STATUS_NOT_SATISFIED',
             textAlign: TextAlign.center,
-            style: T.mono(11.5, color: T.red400),
+            style: T.mono(11.5, color: T.red500),
           ),
           const SizedBox(height: 4),
           Text(
             'Auto-rescanning in ${_retrySecondsLeft}s…',
-            style: T.text(12, color: T.white(.55)),
+            style: T.text(12, color: T.inkMuted),
           ),
           const SizedBox(height: 12),
           Btn.text(
@@ -542,7 +597,7 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
         Text(
           'Hold your tap@tan JCOP4 card to the back of your phone',
           textAlign: TextAlign.center,
-          style: T.text(13, color: T.white(.6)),
+          style: T.text(13, color: T.inkMuted),
         ),
         const SizedBox(height: 12),
         Btn.text(
@@ -575,7 +630,7 @@ class _CountdownRingPainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = size.width * .03
-        ..color = T.white(.1),
+        ..color = T.inkOp(.1),
     );
     canvas.drawArc(
       Rect.fromCircle(center: center, radius: radius),

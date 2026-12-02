@@ -75,6 +75,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>tap@tan uses the front camera for Face Liveness verification during KYC identity onboarding.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>tap@tan uses subtle device motion to animate the 3D Tapat hardware card tilt effect.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>tap@tan does not record audio; camera access is used strictly for visual Face Liveness verification.</string>
 	<key>NSLocalNetworkUsageDescription</key>

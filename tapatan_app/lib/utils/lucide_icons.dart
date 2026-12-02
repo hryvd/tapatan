@@ -91,4 +91,23 @@ class LucideIcons {
   static const IconData octagonAlert = Icons.report_gmailerrorred;
   static const IconData flaskConical = Icons.science_outlined;
   static const IconData server = Icons.dns_outlined;
+  // v2.0 design language additions
+  static const IconData lockKeyhole = Icons.lock_outline;
+  static const IconData mapPin = Icons.location_on_outlined;
+  static const IconData search = Icons.search;
+  static const IconData barcode = Icons.view_week_outlined;
+  static const IconData landmark = Icons.account_balance_outlined;
+  static const IconData receive = Icons.call_received;
+  static const IconData nfcPhone = Icons.contactless;
+  static const IconData coffeeCup = Icons.coffee_outlined;
+  static const IconData snackRing = Icons.cookie_outlined;
+  static const IconData sodaCup = Icons.local_drink_outlined;
+  static const IconData biscuit = Icons.bakery_dining_outlined;
+  static const IconData grainBag = Icons.rice_bowl_outlined;
+  static const IconData dishPlate = Icons.egg_outlined;
+  static const IconData noodleBowl = Icons.ramen_dining_outlined;
+  static const IconData sauceBottle = Icons.liquor_outlined;
+  static const IconData simLoad = Icons.sim_card_outlined;
+  static const IconData utilityBolt = Icons.bolt;
+  static const IconData shieldCheckAlt = Icons.verified_user_outlined;
 }

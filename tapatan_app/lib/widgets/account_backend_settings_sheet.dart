@@ -142,7 +142,7 @@ class _AccountBackendSettingsSheetState
                   width: 36,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: T.white(.3),
+                    color: T.slate300,
                     borderRadius: BorderRadius.circular(99),
                   ),
                 ),
@@ -235,10 +235,6 @@ class _AccountBackendSettingsSheetState
                                             horizontal: 14),
                                         child: Text(
                                           _testing ? 'Testing...' : 'Test',
-                                          style: T.btn.copyWith(
-                                            color: Colors.white,
-                                            fontSize: 13,
-                                          ),
                                         ),
                                       ),
                                     ),
@@ -254,8 +250,8 @@ class _AccountBackendSettingsSheetState
                                         11.5,
                                         w: T.w600,
                                         color: _statusError
-                                            ? T.red400
-                                            : T.emerald400,
+                                            ? T.red500
+                                            : T.teal,
                                       ),
                                     ),
                                   ),
@@ -268,7 +264,7 @@ class _AccountBackendSettingsSheetState
                                 style: T.mono(
                                   10.5,
                                   w: T.w700,
-                                  color: T.white(.45),
+                                  color: T.inkSubtle,
                                   ls: 1.2,
                                 ),
                               ),

@@ -33,12 +33,9 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            // Keep R8 off: avoids heap OOM and preserves TFLite / nfc_manager reflection.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

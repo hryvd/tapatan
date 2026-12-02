@@ -809,6 +809,42 @@ class JcopApduService {
     }
   }
 
+  /// Queries `TapatMFAApplet` v2.0 hardware telemetry via `GET DATA (0xCA P1=0x03)`.
+  /// Gracefully returns `{'supported': false}` on v1.x applets without failing.
+  static Future<Map<String, dynamic>> getHardwareTelemetry(NfcTag tag) async {
+    try {
+      final response = await transceive(
+        tag,
+        cla: 0x00,
+        ins: ApduIns.getData,
+        p1: 0x03,
+        p2: 0x00,
+        le: 0x00,
+      );
+      if (!response.isSuccess || response.data.isEmpty) {
+        return {'supported': false};
+      }
+      final plain = TuringCompositionCodec.decodeTuringFrame(response.data);
+      if (plain == null || plain.length != 8 || plain[0] != 2) {
+        return {'supported': false};
+      }
+      final flags = plain[2] & 0xFF;
+      final pinTries = plain[3] & 0xFF;
+      final writes = ((plain[4] & 0xFF) << 8) | (plain[5] & 0xFF);
+      final auths = ((plain[6] & 0xFF) << 8) | (plain[7] & 0xFF);
+      return {
+        'supported': true,
+        'appletVersion': '${plain[0]}.${plain[1]}',
+        'provisioned': (flags & 0x01) != 0,
+        'pinRetriesLeft': pinTries,
+        'writeCounter': writes,
+        'authCounter': auths,
+      };
+    } catch (_) {
+      return {'supported': false};
+    }
+  }
+
   // ── Full Auth Flow ───────────────────────────────────────────────────────
 
   static Future<Map<String, dynamic>> runAuthFlow(

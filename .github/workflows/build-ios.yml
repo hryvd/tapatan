@@ -1,4 +1,4 @@
-name: Build iOS IPA (tap@tan v3)
+name: Build tap@tan v3 (Android APK & iOS IPA)
 
 on:
   workflow_dispatch:
@@ -9,9 +9,71 @@ on:
       - ui-v2
     paths:
       - 'tapatan_app/**'
+      - 'pos_app/**'
+      - 'tapatan_backend/**'
       - '.github/workflows/build-ios.yml'
 
 jobs:
+  build-android:
+    name: Build Release Android APK & Protocol Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install tapatan_app dependencies
+        working-directory: tapatan_app
+        run: flutter pub get
+
+      - name: Verify tapatan_app static analysis
+        working-directory: tapatan_app
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run tapatan_app unit & widget tests
+        working-directory: tapatan_app
+        run: flutter test
+
+      - name: Build tapatan_app release APK
+        working-directory: tapatan_app
+        run: |
+          flutter build apk --release
+          mkdir -p build/apk_out
+          cp build/app/outputs/flutter-apk/app-release.apk build/apk_out/tapatan-app-v3-release.apk
+          ls -lh build/apk_out/tapatan-app-v3-release.apk
+
+      - name: Verify pos_app protocol & wallet tests
+        working-directory: pos_app
+        run: |
+          flutter pub get
+          flutter test test/card_wallet_protocol_test.dart
+
+      - name: Verify tapatan_backend syntax
+        run: node -c tapatan_backend/server.js
+
+      - name: Upload tapatan-app-v3-release.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tapatan-app-v3-android-apk
+          path: tapatan_app/build/apk_out/tapatan-app-v3-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
   build-ios:
     name: Build Unsigned iOS IPA on macOS (v3)
     runs-on: macos-15
@@ -41,6 +103,10 @@ jobs:
         working-directory: tapatan_app
         run: flutter test
 
+      - name: Precache iOS artifacts
+        working-directory: tapatan_app
+        run: flutter precache --ios
+
       - name: Install CocoaPods dependencies
         working-directory: tapatan_app/ios
         run: pod install --repo-update
@@ -65,4 +131,3 @@ jobs:
           path: tapatan_app/build/ios/ipa_out/tapatan-app-v3-ios.ipa
           if-no-files-found: error
           retention-days: 30
-

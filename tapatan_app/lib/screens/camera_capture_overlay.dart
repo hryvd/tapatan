@@ -379,22 +379,14 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
                     ),
                     Positioned(
                       right: 0,
-                      child: PressScale(
+                      child: GlassIconBtn(
+                        icon: LucideIcons.x,
+                        size: 42,
+                        iconSize: 20,
                         onTap: () {
                           _discardCapturedFile();
                           Navigator.of(context).pop(null);
                         },
-                        child: const Glass(
-                          kind: GlassKind.strong,
-                          radius: 999,
-                          width: 42,
-                          height: 42,
-                          child: Icon(
-                            LucideIcons.x,
-                            color: Colors.white,
-                            size: 20,
-                          ),
-                        ),
                       ),
                     ),
                   ],
@@ -429,6 +421,7 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
 
     if (!_isInitialized && _capturedPath == null) {
       return Glass(
+        kind: GlassKind.strong,
         radius: 22,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
@@ -442,7 +435,7 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
             const SizedBox(width: 10),
             Text(
               'Preparing ID scanner...',
-              style: T.text(12.5, color: T.white(.75)),
+              style: T.text(12.5, w: T.w600, color: T.inkSub),
             ),
           ],
         ),
@@ -451,6 +444,7 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
 
     if (_isAnalyzing) {
       return Glass(
+        kind: GlassKind.strong,
         radius: 24,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
         child: Column(
@@ -470,7 +464,7 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
             const SizedBox(height: 4),
             Text(
               'Inspecting lighting, sharpness, ID text, and photo',
-              style: T.text(11, color: T.white(.60)),
+              style: T.text(11, color: T.inkMuted),
               textAlign: TextAlign.center,
             ),
           ],
@@ -485,6 +479,7 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
       final accepted = analysis.isAccepted;
 
       return Glass(
+        kind: GlassKind.strong,
         radius: 24,
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
         child: Column(
@@ -512,7 +507,7 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
               style: T.text(
                 12.5,
                 w: T.w600,
-                color: accepted ? T.emerald300 : T.amber300,
+                color: accepted ? T.tealPressed : T.amberText,
               ),
               textAlign: TextAlign.center,
               maxLines: 2,
@@ -523,19 +518,10 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
               Row(
                 children: [
                   Expanded(
-                    child: PressScale(
+                    child: Btn.text(
+                      'Retake',
+                      variant: BtnVariant.glass,
                       onTap: _retake,
-                      child: Glass(
-                        kind: GlassKind.strong,
-                        radius: T.rBtn,
-                        height: T.btnH,
-                        child: Center(
-                          child: Text(
-                            'Retake',
-                            style: T.text(14, w: T.w700, color: T.white(.9)),
-                          ),
-                        ),
-                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -562,6 +548,7 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
 
     // Live preview controls dock strictly below scan frame
     return Glass(
+      kind: GlassKind.strong,
       radius: 24,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
       child: Column(
@@ -571,13 +558,13 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
             widget.isOval
                 ? 'Center your face inside the frame'
                 : 'Align full ID inside the frame · Tap frame to focus',
-            style: T.text(12.5, w: T.w600, color: T.white(.90)),
+            style: T.text(12.5, w: T.w700, color: T.ink),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 4),
           Text(
             'Checks lighting, sharpness, and valid ID document',
-            style: T.text(11, color: T.white(.58)),
+            style: T.text(11, color: T.inkMuted),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 12),
@@ -589,9 +576,10 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
               child: Container(
                 width: 68,
                 height: 68,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: T.teal,
+                  gradient: T.btnLiquidGradient,
+                  boxShadow: T.btnShadow,
                 ),
                 child: _isCapturing
                     ? const Padding(
@@ -615,23 +603,29 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
   }
 
   Widget _statusPill({required bool ok, required String label}) {
-    final tone = ok ? T.emerald300 : T.amber300;
-    return Glass(
-      kind: GlassKind.pill,
-      fill: T.op(ok ? T.emerald : T.amber500, .20),
+    final bg = ok ? T.tealPale : T.amberPale;
+    final fg = ok ? T.tealPressed : T.amberText;
+    return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(
+          color: ok ? T.op(T.tealBright, .35) : T.amberBorder,
+        ),
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
             ok ? LucideIcons.check : LucideIcons.alertCircle,
             size: 13,
-            color: tone,
+            color: fg,
           ),
           const SizedBox(width: 5),
           Text(
             label,
-            style: T.text(11.5, w: T.w700, color: tone),
+            style: T.text(11.5, w: T.w700, color: fg),
           ),
         ],
       ),
@@ -741,7 +735,7 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
             const SizedBox(height: 16),
             Text(
               'Starting camera...',
-              style: T.text(14, color: T.white(.55)),
+              style: T.text(14, color: T.inkMuted),
             ),
           ],
         ),
@@ -757,11 +751,11 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(LucideIcons.cameraOff, color: T.red400, size: 48),
+            const Icon(LucideIcons.cameraOff, color: T.red500, size: 48),
             const SizedBox(height: 16),
             Text(
               _errorMessage ?? 'Camera unavailable',
-              style: T.text(14, color: T.white(.7)),
+              style: T.text(14, color: T.inkSub),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),

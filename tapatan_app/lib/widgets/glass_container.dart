@@ -19,7 +19,7 @@ class GlassContainer extends StatelessWidget {
     super.key,
     required this.child,
     this.blur = 10.0,
-    this.backgroundColor = const Color.fromRGBO(22, 32, 54, .54),
+    this.backgroundColor = const Color.fromRGBO(255, 255, 255, .92),
     this.border,
     this.borderRadius,
     this.padding,

@@ -49,20 +49,41 @@ class _GlassButtonState extends State<GlassButton>
   Widget build(BuildContext context) {
     final bool disabled = widget.onPressed == null || widget.isLoading;
 
-    // Solid teal or neutral dark pill (no gradients, no glow shadows)
-    final Color bgColor = widget.gradientColors != null && widget.gradientColors!.isNotEmpty
-        ? widget.gradientColors!.first
-        : (widget.isSecondary
-            ? const Color(0xFF141D2E)
-            : const Color(0xFF0D9488));
+    final bool isSecondary = widget.isSecondary;
+    final BoxDecoration deco = widget.gradientColors != null && widget.gradientColors!.isNotEmpty
+        ? BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            gradient: LinearGradient(colors: widget.gradientColors!),
+          )
+        : isSecondary
+            ? BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                color: const Color(0xFFE0F2FE),
+                border: Border.all(color: const Color(0xFFBAE6FD)),
+              )
+            : BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF0D9488), Color(0xFF0EA5E9)],
+                ),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color.fromRGBO(13, 148, 136, .32),
+                    blurRadius: 18,
+                    spreadRadius: -6,
+                    offset: Offset(0, 8),
+                  ),
+                ],
+              );
+    final Color fg = isSecondary ? const Color(0xFF0369A1) : Colors.white;
 
     Widget buttonContent = widget.isLoading
-        ? const SizedBox(
+        ? SizedBox(
             width: 24,
             height: 24,
             child: CircularProgressIndicator(
               strokeWidth: 2.5,
-              valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+              valueColor: AlwaysStoppedAnimation<Color>(fg),
             ),
           )
         : widget.child;
@@ -87,14 +108,11 @@ class _GlassButtonState extends State<GlassButton>
           child: Container(
             width: double.infinity,
             padding: widget.padding,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              color: bgColor,
-            ),
+            decoration: deco,
             child: Center(
               child: DefaultTextStyle(
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: fg,
                   fontWeight: FontWeight.w700,
                   fontSize: 15,
                 ),

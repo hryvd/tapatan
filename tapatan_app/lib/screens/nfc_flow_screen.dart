@@ -29,6 +29,13 @@ class NfcFlowScreen extends StatefulWidget {
   final void Function(double amount)? onTransactionComplete;
   final String cardId;
   final SarEPendingOrder? pendingOrder;
+  final String? userEmail;
+  final String? userHandle;
+  final double? userBalance;
+  final int accountSlot;
+  final bool singleTapAutoLock;
+  final ValueChanged<Map<String, dynamic>>? onActivatedCard;
+  final ValueChanged<Map<String, dynamic>>? onPosSpendReconciled;
 
   const NfcFlowScreen({
     super.key,
@@ -36,6 +43,13 @@ class NfcFlowScreen extends StatefulWidget {
     this.onTransactionComplete,
     required this.cardId,
     this.pendingOrder,
+    this.userEmail,
+    this.userHandle,
+    this.userBalance,
+    this.accountSlot = 0,
+    this.singleTapAutoLock = false,
+    this.onActivatedCard,
+    this.onPosSpendReconciled,
   });
 
   @override
@@ -298,11 +312,33 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
       return;
     }
 
-    final result = await NfcService.writeTokenToNfc(newPayload);
+    final useWalletActivation =
+        widget.userEmail != null && widget.userEmail!.isNotEmpty && !simulate;
+    final result = useWalletActivation
+        ? await NfcService.activateCardWallet(
+            cardId: widget.cardId,
+            email: widget.userEmail!,
+            handle: widget.userHandle ?? '',
+            balance: widget.userBalance ?? 0.0,
+            spendLimit: _amount > 0
+                ? _amount.toDouble()
+                : (widget.userBalance ?? 5000.0),
+            accountSlot: widget.accountSlot,
+            singleTapAutoLock: widget.singleTapAutoLock,
+            pinVerified: true,
+          )
+        : await NfcService.writeTokenToNfc(newPayload);
     _apduTimer?.cancel();
     if (!mounted || _writeCompleted) return;
 
     if (result['success'] == true) {
+      if (useWalletActivation) {
+        if (((result['reconciledPosSpendCentavos'] as num?)?.toInt() ?? 0) >
+            0) {
+          widget.onPosSpendReconciled?.call(result);
+        }
+        widget.onActivatedCard?.call(result);
+      }
       await _completeWriteSuccess();
     } else {
       _shakeCtrl.forward(from: 0);
@@ -351,7 +387,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
       return Material(
         type: MaterialType.transparency,
         child: Container(
-          color: T.blk(.72),
+          color: T.inkOp(.38),
           alignment: Alignment.bottomCenter,
           padding: EdgeInsets.only(
               bottom: MediaQuery.of(context).viewInsets.bottom),
@@ -372,7 +408,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
                       height: 4,
                       margin: const EdgeInsets.only(bottom: 12),
                       decoration: BoxDecoration(
-                        color: T.white(.3),
+                        color: T.slate300,
                         borderRadius: BorderRadius.circular(99),
                       ),
                     ),
@@ -387,12 +423,12 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
                             Text('NFC Tap to Pay',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: T.text(17, w: T.w700)),
+                                style: T.text(17, w: T.w800)),
                             Text(
                               'JCOP4 J3R150 · Turing Composition MAC',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: T.mono(10, color: T.white(.45)),
+                              style: T.mono(10, w: T.w700, color: T.skyDeep),
                             ),
                           ],
                         ),
@@ -419,7 +455,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
     // Fullscreen NFC Tap / Approved / Failed screen
     final isFail = _step == FlowStep.error;
     final isReady = _step == FlowStep.ready || _step == FlowStep.success;
-    final tone = isFail ? T.red400 : (isReady ? T.emerald400 : T.teal);
+    final tone = isFail ? T.red500 : (isReady ? T.teal : T.skyDeep);
     final headline = isReady
         ? 'Approved ✓'
         : isFail
@@ -445,7 +481,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
                   const SizedBox(height: 16),
                   Text(
                     'ISO 14443-4 · JCOP4 J3R150',
-                    style: T.mono(11, color: T.white(.45), ls: 1.1),
+                    style: T.mono(11, w: T.w700, color: T.skyDeep, ls: 1.1),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -577,18 +613,24 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
                     _amountStr = v.toString();
                     _amountCtrl.text = _amountStr;
                   }),
-                  child: Glass(
-                    radius: 14,
+                  child: Container(
                     height: 42,
-                    fill: selected ? T.teal : null,
-                    child: Center(
-                      child: Text(
-                        '₱$v',
-                        style: T.text(
-                          12.5,
-                          w: T.w700,
-                          color: selected ? Colors.white : T.white(.75),
-                        ),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: selected ? T.tealPale : T.inputFill,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: selected
+                            ? T.op(T.tealBright, .45)
+                            : Colors.transparent,
+                      ),
+                    ),
+                    child: Text(
+                      '₱$v',
+                      style: T.text(
+                        12.5,
+                        w: T.w700,
+                        color: selected ? T.tealPressed : T.inkSub,
                       ),
                     ),
                   ),
@@ -608,7 +650,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
         ),
         Text(
           tierLabel,
-          style: T.text(11, color: T.white(.60)),
+          style: T.text(11.5, color: T.inkMuted),
         ),
         const SizedBox(height: 14),
         Btn.text(
@@ -620,17 +662,13 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
         const SizedBox(height: 8),
         Btn.text(
           'Pay with PIN',
+          variant: BtnVariant.glass,
           width: double.infinity,
           disabled: _amount <= 0,
           onTap: () => _handleAmountNext(usePin: true),
         ),
         const SizedBox(height: 8),
-        Btn.text(
-          'Cancel',
-          variant: BtnVariant.glass,
-          width: double.infinity,
-          onTap: _closeFlow,
-        ),
+        LinkText('Cancel', onTap: _closeFlow),
       ],
     );
   }
@@ -647,14 +685,14 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
                 'Enter 6-digit PIN${_amount >= highThreshold ? ' · Step 1 of 2' : ''}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: T.text(13, color: T.white(.60)),
+                style: T.text(13, w: T.w600, color: T.inkMuted),
               ),
             ),
             if (_pinRetriesLeft >= 0)
               Badge2(
                 _pinRetriesLeft == 0 ? 'LOCKED' : '$_pinRetriesLeft TRIES LEFT',
-                color: _pinRetriesLeft <= 1 ? T.red400 : T.teal,
-                textColor: _pinRetriesLeft <= 1 ? T.red300 : Colors.white,
+                color: _pinRetriesLeft <= 1 ? T.red500 : T.teal,
+                textColor: _pinRetriesLeft <= 1 ? T.red500 : T.tealPressed,
               ),
           ],
         ),
@@ -665,7 +703,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
             child: Text(
               _errorMsg,
               textAlign: TextAlign.center,
-              style: T.text(12, color: T.red400),
+              style: T.text(12, color: T.red500),
             ),
           ),
         Numpad(
@@ -693,7 +731,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
       children: [
         Text(
           'High-value payment detected (≥ ₱1,000). Enter 6-digit email OTP (demo: $_generatedOtp).',
-          style: T.text(12, color: T.white(.60)),
+          style: T.text(12, color: T.inkMuted),
         ),
         const SizedBox(height: 12),
         Field(
@@ -712,7 +750,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
         if (_errorMsg.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text(_errorMsg, style: T.text(12, color: T.red400)),
+            child: Text(_errorMsg, style: T.text(12, color: T.red500)),
           ),
         Row(
           children: [
@@ -746,9 +784,12 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
                     children: [
                       i < _apduIdx
                           ? const Icon(LucideIcons.check,
-                              size: 14, color: T.emerald400)
-                          : const SizedBox(
-                              width: 14, child: Center(child: Text('›'))),
+                              size: 14, color: T.teal)
+                          : SizedBox(
+                              width: 14,
+                              child: Center(
+                                  child: Text('›',
+                                      style: T.text(12, color: T.inkFaint)))),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -756,15 +797,16 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
                           style: T.mono(
                             11.5,
                             color: i < _apduIdx
-                                ? T.emerald400
+                                ? T.teal
                                 : i == _apduIdx
-                                    ? T.teal
-                                    : T.white(.35),
+                                    ? T.skyDeep
+                                    : T.inkFaint,
                           ),
                         ),
                       ),
                       if (i < _apduIdx)
-                        Text('9000', style: T.mono(11, color: T.white(.40))),
+                        Text('9000',
+                            style: T.mono(11, color: T.tealPressed)),
                     ],
                   ),
                 ),
@@ -794,7 +836,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
             children: [
               Text(
                 widget.pendingOrder?.merchant ?? 'NFC POS Terminal',
-                style: T.text(11.5, color: T.white(.55)),
+                style: T.text(11.5, w: T.w600, color: T.inkMuted),
               ),
               const SizedBox(height: 2),
               Text(
@@ -804,7 +846,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
               const SizedBox(height: 4),
               Text(
                 'TM•${_payload?.token ?? "9000"} · MAC verified · $mins:$secs left',
-                style: T.mono(11, color: T.emerald300),
+                style: T.mono(11, w: T.w700, color: T.teal),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -851,13 +893,13 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
               ? _errorMsg
               : 'SW 0x6982 · SECURITY_STATUS_NOT_SATISFIED',
           textAlign: TextAlign.center,
-          style: T.mono(11.5, color: T.red400),
+          style: T.mono(11.5, color: T.red500),
         ),
         if (_retrySecondsLeft > 0) ...[
           const SizedBox(height: 4),
           Text(
             'Auto-rescanning in ${_retrySecondsLeft}s…',
-            style: T.text(12, color: T.white(.55)),
+            style: T.text(12, color: T.inkMuted),
           ),
         ],
         const SizedBox(height: 12),
@@ -894,7 +936,7 @@ class _FlowCountdownPainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = size.width * .03
-        ..color = T.white(.1),
+        ..color = T.inkOp(.1),
     );
     canvas.drawArc(
       Rect.fromCircle(center: c, radius: r),

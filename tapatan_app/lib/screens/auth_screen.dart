@@ -7,8 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/user_provider.dart';
 import '../services/account_backend_service.dart';
+import '../services/card_wallet_protocol.dart';
 import '../services/nfc_service.dart';
-import '../ui/card_face.dart' as ui_card;
+import '../ui/tapatan_brand.dart';
+import '../ui/tapat_card_3d.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import '../utils/lucide_icons.dart';
@@ -19,7 +21,12 @@ import 'face_liveness_screen.dart';
 enum AuthView { landing, quickUnlock, login, signup, registerCard }
 
 class AuthScreen extends ConsumerStatefulWidget {
-  const AuthScreen({super.key});
+  final bool showSplash;
+
+  const AuthScreen({
+    super.key,
+    this.showSplash = true,
+  });
 
   @override
   ConsumerState<AuthScreen> createState() => _AuthScreenState();
@@ -27,23 +34,34 @@ class AuthScreen extends ConsumerStatefulWidget {
 
 class _AuthScreenState extends ConsumerState<AuthScreen>
     with TickerProviderStateMixin {
+  static bool _splashShownThisLaunch = false;
+
+  late bool _showingSplash;
   AuthView _view = AuthView.landing;
   int _landingPage = 0;
-  int _signupStep = 1; // 1 = Details & PIN, 2 = ID & Face, 3 = Bind Card
+
+  // 4-step Card Forge signup progress:
+  // 1 = Identity & @handle, 2 = Silicon X-Ray, 3 = 6-digit PIN Contacts, 4 = KYC & Forge Seal
+  int _signupStep = 1;
+  bool _pinConfirmPhase = false;
+  bool _showLoginNumpad = false;
+  bool _xrayLayerInspect = true;
 
   bool _isLoading = false;
   bool _nfcTapping = false;
   bool _nfcCompleted = false;
   bool _isNavigating = false;
-  bool _pinStep = false;
+  bool _pinShake = false;
   String _cardStep = 'idle'; // idle | scanning | success | error
 
-  // Real KYC Step 2 state
+  // Real KYC Step 4 state
   String? _capturedIdPath;
   bool _faceVerified = false;
+  bool _handleManuallyEdited = false;
 
   int _retrySecondsLeft = 0;
   Timer? _retryTimer;
+  Timer? _shakeTimer;
   String? _nfcErrorNote;
   int _nfcSessionGen = 0;
 
@@ -51,6 +69,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
   AccountManagementConfig _accountConfig = const AccountManagementConfig();
 
   final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _handleController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _addressController = TextEditingController();
@@ -62,11 +81,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
   bool get _isNfcSignInView =>
       _view == AuthView.login || _view == AuthView.quickUnlock;
-  bool get _wantsHeroFloat => _view == AuthView.landing && _landingPage < 2;
+  bool get _wantsHeroFloat =>
+      !_showingSplash && _view == AuthView.landing && _landingPage < 2;
   bool get _wantsPulse =>
-      (_view == AuthView.landing && _landingPage == 1) ||
-      (_isNfcSignInView && _nfcTapping) ||
-      (_view == AuthView.registerCard && _cardStep == 'scanning');
+      !_showingSplash &&
+      ((_view == AuthView.landing && _landingPage == 1) ||
+          (_isNfcSignInView && _nfcTapping) ||
+          (_view == AuthView.registerCard && _cardStep == 'scanning'));
 
   void _syncAnimations() {
     if (!mounted) return;
@@ -89,6 +110,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
   @override
   void initState() {
     super.initState();
+    _showingSplash = widget.showSplash && !_splashShownThisLaunch;
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2400),
@@ -104,10 +126,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
   @override
   void dispose() {
     _retryTimer?.cancel();
+    _shakeTimer?.cancel();
     NfcService.stopSession();
     _pulseController.dispose();
     _heroFloatController.dispose();
     _nameController.dispose();
+    _handleController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
     _addressController.dispose();
@@ -115,6 +139,26 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     _confirmPinController.dispose();
     super.dispose();
   }
+
+  String get _effectiveHandle => AccountRecord.deriveHandle(
+        _nameController.text,
+        _emailController.text,
+        explicitHandle: _handleController.text,
+      );
+
+  AccountSummary? get _rememberedAccount {
+    final targetEmail =
+        AccountBackendService.normalizeEmail(_emailController.text);
+    if (targetEmail.isNotEmpty) {
+      for (final a in _savedAccounts) {
+        if (a.email == targetEmail) return a;
+      }
+    }
+    return _savedAccounts.isNotEmpty ? _savedAccounts.first : null;
+  }
+
+  bool get _hasRememberedAccount =>
+      _savedAccounts.isNotEmpty || _emailController.text.trim().isNotEmpty;
 
   Future<void> _refreshAccountsAndConfig() async {
     final cfg = await AccountBackendService.getConfig();
@@ -125,9 +169,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       _savedAccounts = saved;
     });
   }
-
-  bool get _hasRememberedAccount =>
-      _savedAccounts.isNotEmpty || _emailController.text.trim().isNotEmpty;
 
   void _openPreferredSignIn() {
     if (_hasRememberedAccount) {
@@ -154,7 +195,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     if (email.isNotEmpty) {
       _emailController.text = email;
     }
-    // Returning or newly signed-up users open directly to NFC tap + 6-digit PIN unlock
+    // Remembered users land directly on the quick PIN / NFC tap screen
     if (_savedAccounts.isNotEmpty || email.isNotEmpty) {
       _switchView(AuthView.quickUnlock);
     }
@@ -166,22 +207,27 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     NfcService.stopSession();
     setState(() {
       _view = view;
-      if (resetSignupStep != null) _signupStep = resetSignupStep;
+      if (resetSignupStep != null) {
+        _signupStep = resetSignupStep;
+        _pinConfirmPhase = false;
+      }
       _cardStep = 'idle';
       _nfcTapping = false;
       _retrySecondsLeft = 0;
       _nfcErrorNote = null;
-      _pinStep = false;
-      if (view == AuthView.quickUnlock) {
+      _pinShake = false;
+      if (view == AuthView.quickUnlock || view == AuthView.login) {
         _pinController.clear();
       }
     });
 
-    if ((view == AuthView.quickUnlock || view == AuthView.login) &&
+    if (!_showingSplash &&
+        (view == AuthView.quickUnlock || view == AuthView.login) &&
         !_nfcCompleted &&
         !_isNavigating) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
+            !_showingSplash &&
             _view == view &&
             !_nfcTapping &&
             !_nfcCompleted &&
@@ -202,6 +248,15 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         _retrySecondsLeft = 0;
       });
     }
+  }
+
+  void _triggerPinErrorShake() {
+    _shakeTimer?.cancel();
+    HapticFeedback.heavyImpact();
+    setState(() => _pinShake = true);
+    _shakeTimer = Timer(const Duration(milliseconds: 650), () {
+      if (mounted) setState(() => _pinShake = false);
+    });
   }
 
   void _start5SecRetryTimer(VoidCallback onRescan) {
@@ -230,7 +285,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       context,
       msg,
       isError: isError,
-      duration: Duration(milliseconds: isError ? 3400 : 2200),
+      duration: Duration(milliseconds: isError ? 3200 : 2200),
     );
   }
 
@@ -238,6 +293,22 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     _pauseBackgroundNfcForManualTyping();
     await AccountBackendSettingsSheet.show(context);
     await _refreshAccountsAndConfig();
+  }
+
+  void _onSplashComplete() {
+    _splashShownThisLaunch = true;
+    if (!mounted) return;
+    setState(() => _showingSplash = false);
+    if ((_view == AuthView.quickUnlock || _view == AuthView.login) &&
+        !_nfcTapping &&
+        !_nfcCompleted &&
+        !_isNavigating) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_nfcTapping && !_nfcCompleted && !_isNavigating) {
+          _handleNFCTapLogin(userInitiated: false);
+        }
+      });
+    }
   }
 
   // ── Email + PIN Login ─────────────────────────────────────────────────────
@@ -251,12 +322,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       _showSnack('Please enter your registered email address.', isError: true);
       return;
     }
-    if (_accountConfig.requirePinOnEmailLogin &&
-        pinInput.length != 6) {
-      _showSnack(
-        'Please enter your 6-digit PIN.',
-        isError: true,
-      );
+    if (_accountConfig.requirePinOnEmailLogin && pinInput.length != 6) {
+      _showSnack('Please enter your 6-digit PIN.', isError: true);
       return;
     }
 
@@ -277,6 +344,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     setState(() => _isLoading = false);
 
     if (!authRes.success || authRes.account == null) {
+      _pinController.clear();
+      _triggerPinErrorShake();
       _showSnack(
         authRes.error ?? 'Unable to sign in with those credentials.',
         isError: true,
@@ -289,6 +358,19 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         .read(userProvider.notifier)
         .applyAuthenticatedAccount(authRes.account!, armed: false);
     _navigateToMain();
+  }
+
+  void _onQuickOrLoginPinChanged(String val) {
+    final clean = val.replaceAll(RegExp(r'\D'), '');
+    final clamped = clean.length > 6 ? clean.substring(0, 6) : clean;
+    if (_pinController.text != clamped) {
+      _pinController.text = clamped;
+      _pinController.selection = TextSelection.collapsed(offset: clamped.length);
+    }
+    setState(() {});
+    if (clamped.length == 6 && !_isLoading && !_isNavigating) {
+      _handleLogin();
+    }
   }
 
   // ── NFC Tap Login ─────────────────────────────────────────────────────────
@@ -313,6 +395,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         return;
       }
 
+      if (res['revoked'] == true) {
+        if (!mounted) return;
+        setState(() {
+          _nfcTapping = false;
+          _nfcCompleted = false;
+          _nfcErrorNote =
+              (res['error'] as String?) ??
+              'This JCOP4 card has been revoked and cannot sign in.';
+        });
+        showToast(context, _nfcErrorNote!);
+        return;
+      }
       if (res['success'] == true) {
         final uid = (res['uid'] as String?) ?? '';
         final cardId = (res['cardId'] as String?) ?? '';
@@ -359,9 +453,32 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           _nfcErrorNote = null;
         });
 
+        final walletRecord = res['walletRecord'] as CardWalletRecord?;
+        if (walletRecord != null && walletRecord.isRevoked) {
+          if (!mounted) return;
+          setState(() {
+            _nfcTapping = false;
+            _nfcCompleted = false;
+            _nfcErrorNote = 'This JCOP4 card is marked REVOKED on chip.';
+          });
+          showToast(context, _nfcErrorNote!);
+          return;
+        }
+        final isArmedOnChip = walletRecord?.isActiveNow() ?? false;
         await ref
             .read(userProvider.notifier)
-            .applyAuthenticatedAccount(authRes.account!, armed: true);
+            .applyAuthenticatedAccount(authRes.account!, armed: isArmedOnChip);
+        final reconciledSpend =
+            (res['reconciledPosSpendCentavos'] as num?)?.toInt() ?? 0;
+        if (reconciledSpend > 0 && walletRecord != null) {
+          await ref.read(userProvider.notifier).reconcileOfflinePosSpend(
+                spentCentavos: reconciledSpend,
+                newWalletSeq: walletRecord.walletSeq,
+                remainingCardCentavos: walletRecord.balanceCentavos,
+                cardId: cardId,
+                cardUid: uid,
+              );
+        }
         _navigateToMain();
       } else {
         final errMsg =
@@ -417,13 +534,17 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     }
   }
 
-  // ── Signup Steps ──────────────────────────────────────────────────────────
+  // ── 4-Stage Card Forge & Signup Flow ──────────────────────────────────────
 
-  Future<void> _validateStep1AndAdvance() async {
+  void _syncHandleFromName(String nameVal) {
+    if (_handleManuallyEdited) return;
+    final derived = AccountRecord.deriveHandle(nameVal, _emailController.text);
+    _handleController.text = derived;
+  }
+
+  void _validateStep1AndAdvance() {
     final name = _nameController.text.trim();
     final email = AccountBackendService.normalizeEmail(_emailController.text);
-    final pin = _pinController.text.trim();
-    final confirm = _confirmPinController.text.trim();
 
     if (name.length < 2) {
       _showSnack('Please enter your full name.', isError: true);
@@ -440,19 +561,49 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       );
       return;
     }
-    if (pin.length != 6) {
-      _showSnack(
-        'PIN must be exactly 6 digits.',
-        isError: true,
-      );
-      return;
+    if (!_handleManuallyEdited && _handleController.text.trim().isEmpty) {
+      _handleController.text = AccountRecord.deriveHandle(name, email);
     }
-    if (pin != confirm) {
-      _showSnack('PINs do not match.', isError: true);
-      return;
-    }
+    setState(() {
+      _signupStep = 2;
+      _xrayLayerInspect = true;
+    });
+  }
 
-    setState(() => _signupStep = 2);
+  void _onForgePinPadChanged(String next) {
+    if (_pinConfirmPhase) {
+      _confirmPinController.text = next;
+      setState(() {});
+      if (next.length == 6) {
+        if (next == _pinController.text.trim()) {
+          HapticFeedback.mediumImpact();
+          Future.delayed(const Duration(milliseconds: 220), () {
+            if (mounted && _view == AuthView.signup && _signupStep == 3) {
+              setState(() => _signupStep = 4);
+            }
+          });
+        } else {
+          _triggerPinErrorShake();
+          _showSnack('PINs do not match — try again.', isError: true);
+          Future.delayed(const Duration(milliseconds: 280), () {
+            if (mounted) {
+              setState(() => _confirmPinController.clear());
+            }
+          });
+        }
+      }
+    } else {
+      _pinController.text = next;
+      setState(() {});
+      if (next.length == 6) {
+        HapticFeedback.selectionClick();
+        Future.delayed(const Duration(milliseconds: 200), () {
+          if (mounted && _view == AuthView.signup && _signupStep == 3) {
+            setState(() => _pinConfirmPhase = true);
+          }
+        });
+      }
+    }
   }
 
   Future<void> _captureValidId() async {
@@ -487,7 +638,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
   }
 
   void _advanceToBindStep() {
-    _switchView(AuthView.registerCard, resetSignupStep: 3);
+    _switchView(AuthView.registerCard, resetSignupStep: 4);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted &&
           _view == AuthView.registerCard &&
@@ -517,6 +668,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       final email = AccountBackendService.normalizeEmail(_emailController.text);
       final phone = _phoneController.text.trim();
       final pin = _pinController.text.trim();
+      final handle = _effectiveHandle;
       final generatedCardId = NfcService.generateCardId();
 
       if (simulate) {
@@ -528,6 +680,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           pin: pin,
           cardId: generatedCardId,
           jcopCardUid: '',
+          handle: handle,
         );
 
         if (!mounted) return;
@@ -554,6 +707,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         generatedCardId,
         email,
         name: name,
+        handle: handle,
+        balance: 5000.0,
       );
 
       if (!mounted ||
@@ -572,6 +727,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           pin: pin,
           cardId: generatedCardId,
           jcopCardUid: uid,
+          handle: handle,
         );
 
         if (!mounted) return;
@@ -601,10 +757,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         if (hardwareUnavailable) {
           _showSnack(rawErr, isError: true);
         } else {
-          _showSnack(
-            '$rawErr Re-scanning in 5s...',
-            isError: true,
-          );
+          _showSnack('$rawErr Re-scanning in 5s...', isError: true);
           _start5SecRetryTimer(() {
             if (mounted &&
                 _view == AuthView.registerCard &&
@@ -638,949 +791,734 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     Navigator.of(context).pushNamedAndRemoveUntil('/main', (route) => false);
   }
 
-  // ── Shared Top Brand Header ───────────────────────────────────────────────
+  // ── Shared Auth Chrome ────────────────────────────────────────────────────
 
-  Widget _buildWordmark({double size = 20}) => Text.rich(
-        TextSpan(children: [
-          const TextSpan(text: 'tap'),
-          const TextSpan(text: '@', style: TextStyle(color: T.teal)),
-          const TextSpan(text: 'tan'),
-        ]),
-        style: T.text(size, w: T.w800),
-      );
-
-  // ── Stage 0: Landing Carousel (LandingScreen.tsx 1:1) ─────────────────────
-
-  static const _landingPages = [
-    (
-      keyLabel: '',
-      title: 'Your card is your password. Your wallet is your card.',
-      desc: '',
-    ),
-    (
-      keyLabel: 'TAP TO PAY',
-      title: 'One tap. Proven twice.',
-      desc:
-          'Arm your card with a PIN, tap at the store, and every payment is signed by a Turing MAC in under a second.',
-    ),
-    (
-      keyLabel: 'SECOND LAYER',
-      title: 'An AI that watches your back.',
-      desc: 'Every session is scored for phishing before money moves.',
-    ),
-  ];
-
-  Widget _buildLandingView() {
-    final page = _landingPages[_landingPage];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _buildWordmark(size: 20),
-              Row(
-                children: [
-                  if (_savedAccounts.isNotEmpty) ...[
-                    PressScale(
-                      onTap: _openPreferredSignIn,
-                      child: Glass(
-                        kind: GlassKind.pill,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        child: Text(
-                          'Sign In (${_savedAccounts.length})',
-                          style: T.text(11.5, w: T.w700, color: Colors.white),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  GlassIconBtn(
-                    icon: LucideIcons.settings,
-                    size: 34,
-                    iconSize: 16,
-                    onTap: _openBackendSettings,
-                  ),
-                  if (_landingPage < 2) ...[
-                    const SizedBox(width: 10),
-                    PressScale(
-                      onTap: () => setState(() => _landingPage = 2),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 4, vertical: 6),
-                        child: Text(
-                          'Skip',
-                          style: T.text(13, w: T.w600, color: T.white(.55)),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
+  Widget _buildTopChrome({
+    VoidCallback? onBack,
+    Widget? trailing,
+    bool showLogo = true,
+  }) {
+    return Row(
+      children: [
+        if (onBack != null) ...[
+          GlassIconBtn(
+            icon: LucideIcons.arrowLeft,
+            size: 36,
+            iconSize: 17,
+            onTap: onBack,
           ),
-
-          // Swipeable 3D Artwork Stage
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onHorizontalDragEnd: (details) {
-                final v = details.primaryVelocity ?? 0;
-                if (v < -250 && _landingPage < 2) {
-                  setState(() => _landingPage++);
-                } else if (v > 250 && _landingPage > 0) {
-                  setState(() => _landingPage--);
-                }
-              },
-              child: Center(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 350),
-                  switchInCurve: Curves.easeOutCubic,
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween(
-                              begin: const Offset(0.12, 0), end: Offset.zero)
-                          .animate(anim),
-                      child: child,
-                    ),
-                  ),
-                  child: KeyedSubtree(
-                    key: ValueKey(_landingPage),
-                    child: _buildLandingArt(_landingPage),
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          // Copy block
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 158),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 280),
-              child: Column(
-                key: ValueKey('copy$_landingPage'),
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (page.keyLabel.isNotEmpty) ...[
-                    Text(
-                      page.keyLabel,
-                      style: T.mono(11, color: T.teal, ls: 2.0),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  Text(
-                    page.title,
-                    style: T.text(31, w: T.w800, height: 1.08, ls: -0.9),
-                  ),
-                  if (page.desc.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      page.desc,
-                      style: T.text(14, color: T.white(.60), height: 1.5),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-
-          // Dots
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(3, (i) {
-                final active = i == _landingPage;
-                return GestureDetector(
-                  onTap: () => setState(() => _landingPage = i),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 250),
-                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                    width: active ? 24 : 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: active ? T.teal : T.white(.25),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                  ),
-                );
-              }),
-            ),
-          ),
-
-          if (_landingPage < 2)
-            Btn.text(
-              'Continue',
-              width: double.infinity,
-              onTap: () => setState(() => _landingPage++),
-            )
-          else
-            Column(
-              children: [
-                Btn.text(
-                  'Get Started',
-                  width: double.infinity,
-                  onTap: () {
-                    _nameController.clear();
-                    _emailController.clear();
-                    _phoneController.clear();
-                    _addressController.clear();
-                    _pinController.clear();
-                    _confirmPinController.clear();
-                    _capturedIdPath = null;
-                    _faceVerified = false;
-                    _switchView(AuthView.signup, resetSignupStep: 1);
-                  },
-                ),
-                const SizedBox(height: 10),
-                Btn.text(
-                  _savedAccounts.isNotEmpty
-                      ? 'I already have an account (${_savedAccounts.length} saved)'
-                      : 'I already have an account',
-                  variant: BtnVariant.glass,
-                  width: double.infinity,
-                  onTap: _openPreferredSignIn,
-                ),
-              ],
-            ),
+          const SizedBox(width: 10),
         ],
-      ),
+        if (showLogo)
+          TapatanLogo(
+            size: TapatanLogoSize.sm,
+            withWaves: _isNfcSignInView,
+            wavesActive: _nfcTapping,
+          ),
+        const Spacer(),
+        if (trailing != null) ...[
+          trailing,
+          const SizedBox(width: 8),
+        ],
+        GlassIconBtn(
+          icon: LucideIcons.settings,
+          size: 36,
+          iconSize: 16,
+          onTap: _openBackendSettings,
+        ),
+      ],
     );
   }
 
-  Widget _buildLandingArt(int index) {
-    const heroCard = ui_card.CardData(
-      id: 'hero-jcop4',
-      name: 'Tapat JCOP4',
-      material: 'obsidian',
-      network: 'ISO 14443-4',
-      num: '4532 •••• •••• 8821',
-      physical: true,
-    );
+  // ── Screen 1: Landing Carousel (LandingScreen.tsx 1:1) ────────────────────
 
-    if (index == 0) {
+  static const _landingSlides = [
+    (
+      eyebrow: 'TAPATAN WALLET',
+      title: 'Your card is your password.\nYour wallet is your card.',
+      desc:
+          'Unlock with a single JCOP4 smart card tap or your 6-digit PIN — built on real hardware silicon.',
+    ),
+    (
+      eyebrow: 'TAP TO PAY',
+      title: 'One tap.\nProven twice.',
+      desc:
+          'Arm with PIN or card presence, tap at Sar-E stores, and sign every transfer in under a second.',
+    ),
+    (
+      eyebrow: 'DUAL-LAYER AI',
+      title: 'An AI that\nwatches your back.',
+      desc:
+          'Every NFC session is screened locally for anomaly risk before a single peso leaves your balance.',
+    ),
+  ];
+
+  Widget _buildLandingVisual() {
+    if (_landingPage == 0) {
       return AnimatedBuilder(
         animation: _heroFloatController,
-        builder: (_, _) {
-          final t = math.sin(_heroFloatController.value * math.pi);
-          final rotY = (-18 + 30 * _heroFloatController.value) * math.pi / 180;
-          final rotX = (10 - 6 * t) * math.pi / 180;
-          final dy = -8 * t;
-          return Transform.translate(
-            offset: Offset(0, dy),
-            child: Transform(
-              alignment: Alignment.center,
-              transform: Matrix4.identity()
-                ..setEntry(3, 2, 1 / 1000)
-                ..rotateX(rotX)
-                ..rotateY(rotY),
-              child: const SizedBox(
-                width: 280,
-                child: ui_card.CardFace(
-                  card: heroCard,
-                  holder: '',
-                  tiltX: 0.3,
-                  tiltY: 0.0,
-                ),
-              ),
-            ),
-          );
+        builder: (_, child) {
+          final dy = math.sin(_heroFloatController.value * math.pi * 2) * 6.0;
+          return Transform.translate(offset: Offset(0, dy), child: child);
         },
+        child: TapatCard3D(
+          handle: _rememberedAccount?.displayHandle ?? '@maria',
+          holder: _rememberedAccount?.name.toUpperCase(),
+          forgedPads: 6,
+          litPads: 6,
+          gyro: true,
+          floating: true,
+          cameraPose: const CardCameraPose(rotateX: 10, rotateY: -10, scale: 1.0),
+        ),
       );
     }
 
-    if (index == 1) {
+    if (_landingPage == 1) {
       return SizedBox(
-        width: 256,
-        height: 256,
+        height: 230,
         child: Stack(
           alignment: Alignment.center,
-          clipBehavior: Clip.none,
           children: [
-            for (var n = 0; n < 4; n++)
+            for (var i = 0; i < 3; i++)
               AnimatedBuilder(
                 animation: _pulseController,
                 builder: (_, _) {
-                  final p = ((_pulseController.value * 3.2 - n * 0.8) / 3.2) %
-                      1.0;
-                  final pp = p < 0 ? p + 1 : p;
-                  final eased = Curves.easeOut.transform(pp);
+                  final p = ((_pulseController.value + i * 0.33) % 1.0);
                   return Opacity(
-                    opacity: (0.75 * (1 - eased)).clamp(0.0, 1.0),
+                    opacity: (0.45 * (1 - p)).clamp(0.0, 1.0),
                     child: Transform.scale(
-                      scale: 0.45 + 1.05 * eased,
+                      scale: 0.72 + p * 0.55,
                       child: Container(
-                        width: 220,
-                        height: 220,
+                        width: 210,
+                        height: 210,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: T.op(T.teal, .20),
+                          border: Border.all(
+                            color: i.isEven ? T.sky : T.teal,
+                            width: 1.6,
+                          ),
                         ),
                       ),
                     ),
                   );
                 },
               ),
-            Transform.translate(
-              offset: const Offset(-28, 0),
-              child: Transform.rotate(
-                angle: -8 * math.pi / 180,
-                child: Glass(
-                  radius: 34,
-                  width: 112,
-                  height: 176,
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: T.white(.5),
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                    ),
-                  ),
+            Transform.scale(
+              scale: 0.88,
+              child: TapatCard3D(
+                handle: _rememberedAccount?.displayHandle ?? '@maria',
+                holder: _rememberedAccount?.name.toUpperCase(),
+                forgedPads: 6,
+                litPads: 6,
+                nfcActive: true,
+                armed: true,
+                badge: 'TAPAT LIVE',
+                cameraPose: const CardCameraPose(
+                  rotateX: 8,
+                  rotateY: 12,
+                  scale: 0.94,
                 ),
               ),
-            ),
-            // NFC Logo behind the card
-            Transform.translate(
-              offset: const Offset(-10, -14),
-              child: Container(
-                width: 52,
-                height: 52,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: T.teal,
-                ),
-                child: const Icon(LucideIcons.nfc, color: Colors.white, size: 26),
-              ),
-            ),
-            // Tapatan card (smaller and placed in front of the NFC logo)
-            AnimatedBuilder(
-              animation: _heroFloatController,
-              builder: (_, _) {
-                final t = (_heroFloatController.value - 0.5).abs() * 2;
-                return Transform.translate(
-                  offset: Offset(18 + 12 * (1 - t), 16 - 8 * t),
-                  child: Transform.rotate(
-                    angle: 10 * math.pi / 180,
-                    child: const SizedBox(
-                      width: 118,
-                      child: ui_card.CardFace(
-                        card: heroCard,
-                        holder: '',
-                        small: true,
-                      ),
-                    ),
-                  ),
-                );
-              },
             ),
           ],
         ),
       );
     }
 
-    // Slide 2: CNN-LSTM Threat Engine
-    const bars = [0.40, 0.62, 0.50, 0.80, 0.66, 0.92, 0.74, 0.96];
-    return SizedBox(
-      width: 280,
-      height: 256,
-      child: Stack(
-        alignment: Alignment.center,
+    // Slide 2: Dual-layer AI Shield diagram (light frosted v2.0 panel)
+    return Glass(
+      kind: GlassKind.strong,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Glass(
-            radius: 36,
-            width: 264,
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(LucideIcons.shieldCheck,
-                        size: 16, color: T.teal),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'CNN-LSTM THREAT ENGINE',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: T.text(10.5, w: T.w700, color: T.teal),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Text.rich(
-                  TextSpan(children: [
-                    const TextSpan(text: '94.7'),
-                    TextSpan(
-                      text: '%',
-                      style: T.text(24, w: T.w800, color: T.teal),
-                    ),
-                  ]),
-                  style: T.text(44, w: T.w800, height: 1),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'detection accuracy · AUC-ROC 96.3%',
-                  style: T.text(11, color: T.white(.55)),
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  height: 40,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      for (var i = 0; i < bars.length; i++)
-                        Expanded(
-                          child: Padding(
-                            padding: EdgeInsets.only(left: i == 0 ? 0 : 4),
-                            child: TweenAnimationBuilder<double>(
-                              tween: Tween(begin: 0, end: bars[i]),
-                              duration: Duration(milliseconds: 450 + i * 60),
-                              curve: Curves.easeOutCubic,
-                              builder: (_, v, _) => Container(
-                                height: 40 * v,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(3),
-                                  color: T.teal,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ── Shared Auth Chrome Header ─────────────────────────────────────────────
-
-  Widget _buildAuthTopChrome({required bool isSignIn}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            GlassIconBtn(
-              icon: LucideIcons.chevronLeft,
-              size: 40,
-              iconSize: 20,
-              onTap: () => _switchView(
-                (!isSignIn || !_hasRememberedAccount)
-                    ? AuthView.landing
-                    : AuthView.quickUnlock,
-              ),
-            ),
-            PressScale(
-              onTap: _openBackendSettings,
-              child: Glass(
-                kind: GlassKind.pill,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(LucideIcons.settings,
-                        color: T.teal, size: 15),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Account Rules',
-                      style: T.text(11.5, w: T.w600, color: T.white(.85)),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: const Glass(
-                radius: 16,
-                width: 48,
-                height: 48,
-                child: Icon(LucideIcons.shieldCheck,
-                    color: T.teal, size: 24),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildWordmark(size: 24),
-                  Text(
-                    'JCOP4 Turing-Composed NFC Wallet',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: T.text(11, color: T.white(.50)),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 22),
-        Text(
-          isSignIn ? 'Welcome back.' : 'Create your wallet.',
-          style: T.h1,
-        ),
-        const SizedBox(height: 4),
-        Text(
-          isSignIn
-              ? 'Tap your JCOP4 card or use email and PIN.'
-              : 'Three quick steps to bind your hardware key.',
-          style: T.text(13, color: T.white(.55)),
-        ),
-        const SizedBox(height: 18),
-        // Segmented Sign In / Create Account switcher
-        Glass(
-          kind: GlassKind.pill,
-          radius: 18,
-          padding: const EdgeInsets.all(4),
-          child: Row(
-            children: [
-              _modeTab('Sign In', isSignIn, () => _switchView(AuthView.login)),
-              _modeTab(
-                'Create Account / KYC',
-                !isSignIn,
-                () => _switchView(AuthView.signup, resetSignupStep: 1),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
-      ],
-    );
-  }
-
-  Widget _modeTab(String label, bool active, VoidCallback onTap) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: active ? T.white(.20) : Colors.transparent,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              label,
-              maxLines: 1,
-              style: T.text(
-                12.5,
-                w: T.w700,
-                color: active ? Colors.white : T.white(.55),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _initialsFor(String name) {
-    final res = name
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((w) => w.isNotEmpty)
-        .map((w) => w[0].toUpperCase())
-        .take(2)
-        .join();
-    return res.isEmpty ? 'U' : res;
-  }
-
-  Widget _buildNfcPulseRings({required double size, double minScale = 0.55}) {
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        for (var i = 0; i < 3; i++)
-          AnimatedBuilder(
-            animation: _pulseController,
-            builder: (_, _) {
-              final p = ((_pulseController.value * 2.4 - i * 0.8) / 2.4) % 1.0;
-              final pp = p < 0 ? p + 1 : p;
-              return Opacity(
-                opacity: (0.75 * (1 - pp)).clamp(0.0, 1.0),
-                child: Transform.scale(
-                  scale: minScale + 0.95 * pp,
-                  child: Container(
-                    width: size,
-                    height: size,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: T.op(T.teal, .22),
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-      ],
-    );
-  }
-
-  Widget _buildNfcWaitingCard({bool compact = false}) {
-    final subtitle = _nfcErrorNote ??
-        (_nfcTapping
-            ? 'Hold bound JCOP4 card now...'
-            : (_retrySecondsLeft > 0
-                ? 'Re-scanning in ${_retrySecondsLeft}s · Tap to retry'
-                : 'One tap · card or 6-digit PIN'));
-    final badgeSize = compact ? 72.0 : 96.0;
-    final coreSize = compact ? 52.0 : 64.0;
-    final badge = SizedBox(
-      width: badgeSize,
-      height: badgeSize,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          if (_nfcTapping)
-            _buildNfcPulseRings(size: compact ? 70 : 92),
-          Container(
-            width: coreSize,
-            height: coreSize,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              color: T.teal,
-            ),
-            child: _nfcTapping
-                ? Padding(
-                    padding: EdgeInsets.all(compact ? 14 : 18),
-                    child: const CircularProgressIndicator(
-                      strokeWidth: 2.5,
-                      color: Colors.white,
-                    ),
-                  )
-                : Icon(
-                    LucideIcons.nfc,
-                    color: Colors.white,
-                    size: compact ? 24 : 30,
-                  ),
-          ),
-        ],
-      ),
-    );
-    return PressScale(
-      scale: 0.98,
-      onTap: () => _handleNFCTapLogin(userInitiated: true),
-      child: Glass(
-        kind: GlassKind.tint,
-        radius: compact ? 22 : T.rCard,
-        padding: EdgeInsets.all(compact ? 16 : 22),
-        child: compact
-            ? Row(
-                children: [
-                  badge,
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Tap to sign in', style: T.text(16, w: T.w800)),
-                        const SizedBox(height: 3),
-                        Text(
-                          subtitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: T.text(
-                            11.5,
-                            color: _nfcErrorNote != null
-                                ? T.amber300
-                                : T.white(.60),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              )
-            : Column(
-                children: [
-                  badge,
-                  const SizedBox(height: 12),
-                  Text(
-                    'Tap to sign in',
-                    style: T.text(16, w: T.w800),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle,
-                    style: T.text(
-                      11.5,
-                      color:
-                          _nfcErrorNote != null ? T.amber300 : T.white(.55),
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ),
-      ),
-    );
-  }
-
-  // ── Quick Unlock View (remembered account: NFC tap + direct 6-digit PIN) ─
-
-  Widget _buildQuickUnlockView() {
-    final targetEmail =
-        AccountBackendService.normalizeEmail(_emailController.text);
-    AccountSummary? remembered;
-    for (final a in _savedAccounts) {
-      if (a.email == targetEmail) {
-        remembered = a;
-        break;
-      }
-    }
-    remembered ??= _savedAccounts.isNotEmpty ? _savedAccounts.first : null;
-    if (targetEmail.isEmpty && remembered != null) {
-      _emailController.text = remembered.email;
-    }
-    final displayName = (remembered?.name.trim().isNotEmpty ?? false)
-        ? remembered!.name.trim()
-        : 'Saved wallet';
-    final displayEmail = (remembered?.email.trim().isNotEmpty ?? false)
-        ? remembered!.email.trim()
-        : targetEmail;
-
-    return ListView(
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            PressScale(
-              onTap: () => _switchView(AuthView.login),
-              child: Glass(
-                kind: GlassKind.pill,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(LucideIcons.user, color: T.teal, size: 15),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Switch account',
-                      style: T.text(12, w: T.w600, color: T.white(.9)),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            PressScale(
-              onTap: _openBackendSettings,
-              child: Glass(
-                kind: GlassKind.pill,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(LucideIcons.settings, color: T.teal, size: 15),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Rules',
-                      style: T.text(12, w: T.w600, color: T.white(.9)),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Glass(
-          radius: 20,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
+          Row(
             children: [
               Container(
                 width: 40,
                 height: 40,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: T.teal,
+                decoration: BoxDecoration(
+                  color: T.skyPale,
+                  borderRadius: BorderRadius.circular(13),
                 ),
-                alignment: Alignment.center,
-                child: Text(
-                  _initialsFor(displayName),
-                  style: T.text(13, w: T.w800),
-                ),
+                child: const Icon(LucideIcons.shield, color: T.skyDeep, size: 20),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Text('Dual-Layer Risk Shield', style: T.text(14, w: T.w700)),
                     Text(
-                      displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: T.text(15, w: T.w700),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      displayEmail.isNotEmpty
-                          ? displayEmail
-                          : 'Tap card or enter 6-digit PIN',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: T.text(12, color: T.white(.58)),
+                      'JCOP4 EAL6+ Element + Anomaly AI',
+                      style: T.text(11.5, color: T.inkSubtle),
                     ),
                   ],
                 ),
               ),
+              const Badge2('99.1%', color: T.teal, textColor: T.tealDark),
             ],
           ),
-        ),
-        const SizedBox(height: 12),
-        _buildNfcWaitingCard(compact: true),
-        const SizedBox(height: 18),
-        Center(
-          child: Text(
-            'OR ENTER 6-DIGIT PIN',
-            style: T.mono(10.5, color: T.white(.48), ls: 1.1),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: Glass(
+                  kind: GlassKind.tint,
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(LucideIcons.nfc, size: 18, color: T.tealDark),
+                      const SizedBox(height: 8),
+                      Text('Layer 1 · Chip', style: T.text(12.5, w: T.w700)),
+                      const SizedBox(height: 2),
+                      Text(
+                        'ISO-7816 MAC & OwnerPIN lock',
+                        style: T.text(11, color: T.inkMuted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Glass(
+                  kind: GlassKind.glass,
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(LucideIcons.sparkles, size: 18, color: T.skyDeep),
+                      const SizedBox(height: 8),
+                      Text('Layer 2 · AI Score', style: T.text(12.5, w: T.w700)),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Random Forest velocity screening',
+                        style: T.text(11, color: T.inkMuted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-        PinDots(n: _pinController.text.length, max: 6),
-        SizedBox(
-          height: 20,
-          child: Center(
-            child: Text(
-              _isLoading ? 'Activating wallet...' : 'Opens on 6th digit',
-              style: T.text(11.5, color: T.white(.52)),
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Numpad(
-          value: _pinController.text,
-          max: 6,
-          onChanged: (v) => _onPinChanged(v, pauseNfc: true),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
-  // ── Login View (AuthScreen.tsx 'in' 1:1) ──────────────────────────────────
-
-  Widget _buildLoginView() {
-    if (_pinStep) return _buildPinStep();
-    return ListView(
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 36),
-      children: [
-        _buildAuthTopChrome(isSignIn: true),
-
-        // Hero NFC Tap Card
-        _buildNfcWaitingCard(),
-
-        // Saved Accounts Chips
-        if (_savedAccounts.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.only(top: 20, bottom: 8, left: 4),
-            child: Text(
-              'SAVED ACCOUNTS ON DEVICE',
-              style: T.mono(10.5, color: T.white(.45), ls: 1.1),
+  Widget _buildLandingView() {
+    final slide = _landingSlides[_landingPage];
+    return LayoutBuilder(
+      builder: (_, constraints) => SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 10, 22, 22),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildTopChrome(
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_savedAccounts.isNotEmpty)
+                          PressScale(
+                            onTap: _openPreferredSignIn,
+                            child: Glass(
+                              kind: GlassKind.pill,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 7),
+                              child: Text(
+                                'Sign In (${_savedAccounts.length})',
+                                style: T.text(12, w: T.w700, color: T.ink),
+                              ),
+                            ),
+                          ),
+                        if (_landingPage < 2) ...[
+                          const SizedBox(width: 8),
+                          PressScale(
+                            onTap: () => setState(() => _landingPage = 2),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 6),
+                              child: Text(
+                                'Skip',
+                                style: T.text(13, w: T.w600, color: T.inkMuted),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildLandingVisual(),
+                        const SizedBox(height: 24),
+                        Badge2(
+                          slide.eyebrow,
+                          color: T.sky,
+                          textColor: T.skyText,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          slide.title,
+                          textAlign: TextAlign.center,
+                          style: T.brand(26, color: T.ink).copyWith(height: 1.12),
+                        ),
+                        const SizedBox(height: 10),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Text(
+                            slide.desc,
+                            textAlign: TextAlign.center,
+                            style: T.text(13.5, color: T.inkMuted, height: 1.45),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: List.generate(_landingSlides.length, (i) {
+                          final active = i == _landingPage;
+                          return AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            margin: const EdgeInsets.symmetric(horizontal: 4),
+                            width: active ? 24 : 8,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: active ? T.teal : T.inkOp(.14),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                          );
+                        }),
+                      ),
+                      const SizedBox(height: 18),
+                      if (_landingPage < 2)
+                        Btn(
+                          width: double.infinity,
+                          onTap: () => setState(() => _landingPage++),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text('Continue'),
+                              SizedBox(width: 6),
+                              Icon(LucideIcons.arrowRight, size: 17),
+                            ],
+                          ),
+                        )
+                      else ...[
+                        Btn.text(
+                          'Forge Your Card · Create Account',
+                          width: double.infinity,
+                          onTap: () => _switchView(
+                            AuthView.signup,
+                            resetSignupStep: 1,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Btn.text(
+                          'Tap Card / Sign In',
+                          variant: BtnVariant.glass,
+                          width: double.infinity,
+                          onTap: _openPreferredSignIn,
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
+        ),
+      );
+  }
+
+  // ── Screen 2: Returning User Quick Unlock (ReturningUserScreen.tsx 1:1) ───
+
+  Widget _buildQuickUnlockView() {
+    final acc = _rememberedAccount;
+    final whoName = acc?.name ?? 'Tapat Member';
+    final whoHandle = acc?.displayHandle ?? '@tapat';
+    final whoEmail = acc?.email ?? _emailController.text.trim();
+    final pinLen = _pinController.text.length;
+
+    return LayoutBuilder(
+      builder: (_, constraints) => SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildTopChrome(
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          GlassIconBtn(
+                          icon: LucideIcons.rotateCcw,
+                          size: 36,
+                          iconSize: 15,
+                          onTap: () => setState(() => _showingSplash = true),
+                        ),
+                        const SizedBox(width: 8),
+                        PressScale(
+                          onTap: () => _switchView(AuthView.login),
+                          child: Glass(
+                            kind: GlassKind.pill,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 11, vertical: 7),
+                            child: Text(
+                              'Switch',
+                              style: T.text(12, w: T.w700, color: T.ink),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Center(
+                    child: Column(
+                      children: [
+                        Text(
+                          'Welcome back, ${whoName.split(' ').first}',
+                          style: T.text(19, w: T.w800),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          whoEmail,
+                          style: T.text(12, color: T.inkSubtle),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TapatCard3D(
+                    compact: true,
+                    handle: whoHandle,
+                    holder: whoName.toUpperCase(),
+                    forgedPads: 6,
+                    litPads: pinLen,
+                    chipError: _pinShake,
+                    nfcActive: _nfcTapping,
+                    armed: _nfcTapping,
+                    badge: acc?.cardId.isNotEmpty == true ? 'JCOP4 BOUND' : null,
+                    onTap: () => _handleNFCTapLogin(userInitiated: true),
+                  ),
+                  if (_savedAccounts.length > 1) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 36,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _savedAccounts.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (_, i) {
+                          final item = _savedAccounts[i];
+                          final selected = item.email == whoEmail;
+                          return PressScale(
+                            onTap: () {
+                              setState(() {
+                                _emailController.text = item.email;
+                                _pinController.clear();
+                              });
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: selected ? T.tealPale : Colors.white,
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(
+                                  color: selected ? T.teal : T.surfaceBorder,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    item.displayHandle,
+                                    style: T.text(
+                                      12,
+                                      w: T.w700,
+                                      color:
+                                          selected ? T.tealDark : T.inkMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  PressScale(
+                    onTap: () => _handleNFCTapLogin(userInitiated: true),
+                    child: Glass(
+                      kind: GlassKind.tint,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: T.op(T.teal, .14),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              _nfcTapping ? LucideIcons.wifi : LucideIcons.nfc,
+                              size: 15,
+                              color: T.tealDark,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              _isLoading
+                                  ? 'Unlocking wallet...'
+                                  : _nfcTapping
+                                      ? 'Listening for JCOP4 card tap...'
+                                      : _retrySecondsLeft > 0
+                                          ? 'Re-scanning in ${_retrySecondsLeft}s · Tap to retry'
+                                          : (_nfcErrorNote ?? 'Tap to sign in'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: T.text(12.5, w: T.w600, color: T.ink),
+                            ),
+                          ),
+                          const Icon(LucideIcons.chevronRight,
+                              size: 16, color: T.inkSubtle),
+                        ],
+                      ),
+                    ),
+                  ),
+                    PinDots(n: pinLen, max: 6),
+                  ],
+                ),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 8),
+                    Numpad(
+                      value: _pinController.text,
+                      max: 6,
+                      onChanged: _onQuickOrLoginPinChanged,
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 10,
+                      runSpacing: 4,
+                      children: [
+                        LinkText(
+                          'Use another account',
+                          onTap: () => _switchView(AuthView.login),
+                        ),
+                        Text(
+                          '·',
+                          style: T.text(12, color: T.inkSubtle),
+                        ),
+                        LinkText(
+                          'Create account',
+                          onTap: () => _switchView(
+                            AuthView.signup,
+                            resetSignupStep: 1,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Screen 3: Hardware Sign In / Saved Accounts (AuthScreen.tsx 'in') ─────
+
+  Widget _buildLoginView() {
+    final acc = _rememberedAccount;
+    final pinLen = _pinController.text.length;
+
+    return ListView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+      children: [
+        _buildTopChrome(
+          onBack: () => _switchView(
+            _hasRememberedAccount ? AuthView.quickUnlock : AuthView.landing,
+          ),
+        ),
+        const SizedBox(height: 14),
+        const Align(
+          alignment: Alignment.centerLeft,
+          child: Badge2('HARDWARE SIGN IN', color: T.teal, textColor: T.tealDark),
+        ),
+        const SizedBox(height: 8),
+        Text('Sign in with card or PIN', style: T.h1),
+        const SizedBox(height: 4),
+        Text(
+          'Hold your JCOP4 card against the NFC antenna or enter your 6-digit PIN.',
+          style: T.text(13, color: T.inkMuted),
+        ),
+        const SizedBox(height: 16),
+        TapatCard3D(
+          compact: true,
+          handle: acc?.displayHandle ?? '@tapat',
+          holder: acc?.name.toUpperCase(),
+          forgedPads: 6,
+          litPads: pinLen,
+          chipError: _pinShake,
+          nfcActive: _nfcTapping,
+          armed: _nfcTapping,
+          onTap: () => _handleNFCTapLogin(userInitiated: true),
+        ),
+        const SizedBox(height: 14),
+        PressScale(
+          onTap: () => _handleNFCTapLogin(userInitiated: true),
+          child: Glass(
+            kind: GlassKind.tint,
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    gradient: T.btnLiquidGradient,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(LucideIcons.nfc,
+                      color: Colors.white, size: 19),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Tap to sign in', style: T.text(14, w: T.w700)),
+                      const SizedBox(height: 2),
+                      Text(
+                        _nfcTapping
+                            ? 'Scanning JCOP4 card...'
+                            : _retrySecondsLeft > 0
+                                ? 'Retrying in ${_retrySecondsLeft}s...'
+                                : (_nfcErrorNote ??
+                                    'Passive NFC listener active'),
+                        style: T.text(11.5, color: T.inkSubtle),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(LucideIcons.chevronRight,
+                    size: 16, color: T.inkSubtle),
+              ],
+            ),
+          ),
+        ),
+        if (_savedAccounts.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          const SectionHeader('Previous accounts'),
           SizedBox(
-            height: 52,
+            height: 76,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _savedAccounts.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (_, index) {
-                final acc = _savedAccounts[index];
-                final isSelected = AccountBackendService.normalizeEmail(
-                        _emailController.text) ==
-                    acc.email;
-                final initials = _initialsFor(acc.name);
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (_, i) {
+                final item = _savedAccounts[i];
+                final selected =
+                    AccountBackendService.normalizeEmail(_emailController.text) ==
+                        item.email;
+                final initials = item.name.trim().isNotEmpty
+                    ? item.name
+                        .trim()
+                        .split(RegExp(r'\s+'))
+                        .take(2)
+                        .map((w) => w[0].toUpperCase())
+                        .join()
+                    : 'TP';
                 return PressScale(
                   onTap: () {
                     _pauseBackgroundNfcForManualTyping();
                     setState(() {
-                      _emailController.text = acc.email;
+                      _emailController.text = item.email;
                       _pinController.clear();
-                      _pinStep = true;
                     });
                   },
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 260),
-                    child: Glass(
-                      kind: isSelected ? GlassKind.tint : GlassKind.pill,
-                      radius: 18,
-                      padding: const EdgeInsets.fromLTRB(6, 6, 14, 6),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 34,
-                            height: 34,
-                            decoration: const BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: T.teal,
-                            ),
-                            alignment: Alignment.center,
+                  child: Glass(
+                    kind: selected ? GlassKind.tint : GlassKind.glass,
+                    width: 224,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: T.btnLiquidGradient,
+                          ),
+                          child: Center(
                             child: Text(
                               initials,
-                              style: T.text(11, w: T.w800),
+                              style: T.text(12.5,
+                                  w: T.w800, color: Colors.white),
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  acc.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: T.text(12, w: T.w600),
-                                ),
-                                Text(
-                                  '${acc.email} · ${acc.transactionCount} tx',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: T.text(10, color: T.white(.45)),
-                                ),
-                              ],
-                            ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                item.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: T.text(13, w: T.w700),
+                              ),
+                              Text(
+                                '${item.displayHandle} · ₱${item.balance.toStringAsFixed(0)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: T.text(11, color: T.inkSubtle),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 );
@@ -1588,150 +1526,94 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
             ),
           ),
         ],
-
         const SizedBox(height: 18),
-        Field(
-          label: 'Email address',
-          controller: _emailController,
-          hint: 'you@email.com',
-          keyboardType: TextInputType.emailAddress,
-          onChanged: (_) {
-            _pauseBackgroundNfcForManualTyping();
-            setState(() {});
-          },
-        ),
-        const SizedBox(height: 4),
-        Btn.text(
-          'Continue',
-          width: double.infinity,
-          disabled: _emailController.text.trim().isEmpty,
-          onTap: () {
-            _pauseBackgroundNfcForManualTyping();
-            setState(() {
-              _pinController.clear();
-              _pinStep = true;
-            });
-          },
-        ),
-        const SizedBox(height: 14),
-        Center(
-          child: LinkText(
-            'New here? Create an encrypted JCOP4 account',
-            onTap: () {
-              _nameController.clear();
-              _emailController.clear();
-              _phoneController.clear();
-              _addressController.clear();
-              _pinController.clear();
-              _confirmPinController.clear();
-              _switchView(AuthView.signup, resetSignupStep: 1);
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ── PIN Step (6 digits, auto-submits on the 6th digit) ────────────────────
-
-  bool _pinSubmitting = false;
-
-  Future<void> _onPinChanged(String v, {bool pauseNfc = false}) async {
-    if (_pinSubmitting || _isLoading || _isNavigating) return;
-    if (pauseNfc) {
-      _pauseBackgroundNfcForManualTyping();
-    }
-    setState(() => _pinController.text = v);
-    if (v.length != 6) return;
-    _pinSubmitting = true;
-    try {
-      await _handleLogin();
-    } finally {
-      _pinSubmitting = false;
-      if (mounted && !_isNavigating) {
-        setState(() => _pinController.clear());
-      }
-    }
-  }
-
-  Widget _buildPinStep() {
-    final email = AccountBackendService.normalizeEmail(_emailController.text);
-    String who = email;
-    for (final a in _savedAccounts) {
-      if (a.email == email && a.name.trim().isNotEmpty) who = a.name;
-    }
-    return ListView(
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 36),
-      children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: GlassIconBtn(
-            icon: LucideIcons.chevronLeft,
-            size: 40,
-            iconSize: 20,
-            onTap: () => setState(() {
-              _pinStep = false;
-              _pinController.clear();
-            }),
-          ),
-        ),
-        const SizedBox(height: 28),
-        Center(
-          child: Container(
-            width: 56,
-            height: 56,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              color: T.teal,
-            ),
-            child: const Icon(LucideIcons.lock, color: Colors.white, size: 26),
+        Glass(
+          kind: GlassKind.strong,
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Field(
+                label: 'Email address',
+                controller: _emailController,
+                hint: 'you@email.com',
+                keyboardType: TextInputType.emailAddress,
+                onChanged: (_) => _pauseBackgroundNfcForManualTyping(),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Auto-logs in on 6th PIN digit',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: T.text(11.5, color: T.inkSubtle),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  LinkText(
+                    _showLoginNumpad ? 'Use keyboard' : 'Use numpad',
+                    onTap: () =>
+                        setState(() => _showLoginNumpad = !_showLoginNumpad),
+                  ),
+                ],
+              ),
+              PinDots(n: pinLen, max: 6),
+              if (_showLoginNumpad)
+                Numpad(
+                  value: _pinController.text,
+                  max: 6,
+                  onChanged: _onQuickOrLoginPinChanged,
+                )
+              else
+                Field(
+                  label: '6-digit PIN',
+                  mono: true,
+                  controller: _pinController,
+                  hint: '••••••',
+                  obscure: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  maxLength: 6,
+                  onChanged: (v) {
+                    _pauseBackgroundNfcForManualTyping();
+                    _onQuickOrLoginPinChanged(v);
+                  },
+                ),
+            ],
           ),
         ),
         const SizedBox(height: 16),
-        Center(child: Text('Enter your PIN', style: T.h1)),
-        const SizedBox(height: 4),
-        Center(
-          child: Text(
-            who,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: T.text(13, color: T.white(.55)),
-          ),
-        ),
-        const SizedBox(height: 20),
-        PinDots(n: _pinController.text.length, max: 6),
-        SizedBox(
-          height: 24,
-          child: Center(
-            child: Text(
-              _isLoading ? 'Signing in...' : '',
-              style: T.text(12, color: T.white(.55)),
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text('New to tap@tan? ',
+                style: T.text(12.5, color: T.inkMuted)),
+            LinkText(
+              'Forge your card',
+              onTap: () => _switchView(AuthView.signup, resetSignupStep: 1),
             ),
-          ),
-        ),
-        Numpad(
-          value: _pinController.text,
-          max: 6,
-          onChanged: _onPinChanged,
+          ],
         ),
       ],
     );
   }
 
-  // ── Signup & KYC View (AuthScreen.tsx 'up' 1:1) ───────────────────────────
+  // ── Screen 4: 4-Stage Card Forge Signup (AuthScreen.tsx 'up' 1:1) ─────────
 
-  Widget _buildSignupStepBar() {
-    const stepLabels = ['Details & PIN', 'ID & Face', 'Bind Card'];
-    final current = _view == AuthView.registerCard ? 3 : _signupStep;
+  Widget _buildForgeStepBar() {
+    const labels = ['Handle', 'X-Ray', 'Contacts', 'KYC & Seal'];
+    final current = _view == AuthView.registerCard ? 4 : _signupStep;
     return Row(
-      children: List.generate(3, (i) {
+      children: List.generate(4, (i) {
         final n = i + 1;
         final done = n <= current;
-        final isCurr = n == current;
+        final curr = n == current;
         return Expanded(
           child: Padding(
-            padding: EdgeInsets.only(right: i < 2 ? 8 : 0),
+            padding: EdgeInsets.only(right: i < 3 ? 6 : 0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1739,17 +1621,20 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   duration: const Duration(milliseconds: 220),
                   height: 4,
                   decoration: BoxDecoration(
-                    color: done ? T.teal : T.white(.15),
+                    gradient: done ? T.btnLiquidGradient : null,
+                    color: done ? null : T.inkOp(.12),
                     borderRadius: BorderRadius.circular(99),
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  stepLabels[i],
+                  labels[i],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: T.text(
-                    10,
-                    w: T.w600,
-                    color: isCurr ? Colors.white : T.white(.35),
+                    10.5,
+                    w: curr ? T.w700 : T.w600,
+                    color: curr ? T.ink : T.inkSubtle,
                   ),
                 ),
               ],
@@ -1760,29 +1645,190 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     );
   }
 
-  Widget _buildSignupView() {
-    final pin = _pinController.text.trim();
-    final confirm = _confirmPinController.text.trim();
-    final pinsMismatch = confirm.isNotEmpty && pin != confirm;
-    final step1Ready = _nameController.text.trim().length >= 2 &&
-        _emailController.text.trim().isNotEmpty &&
-        pin.length == 6 &&
-        pin == confirm;
+  Widget _buildForgeHeroStage() {
+    if (_signupStep == 2 && _xrayLayerInspect) {
+      return Glass(
+        kind: GlassKind.strong,
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('SILICON X-RAY · JCOP4',
+                    style: T.label.copyWith(color: T.tealDark)),
+                GestureDetector(
+                  onTap: () => setState(() => _xrayLayerInspect = false),
+                  child: const Badge2('3-Layer Die',
+                      color: T.sky, textColor: T.skyText),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _xrayLayerTile(
+              layer: 'L1 · NFC Loop',
+              title: 'Copper Antenna · 13.56 MHz',
+              detail: 'ISO/IEC 14443-A Type 4 · Handle $_effectiveHandle',
+              color: T.sky,
+            ),
+            const SizedBox(height: 8),
+            _xrayLayerTile(
+              layer: 'L2 · Element',
+              title: 'NXP JCOP4 J3R150 · CC EAL6+',
+              detail: 'Hardware OwnerPIN + Turing Composition MAC',
+              color: T.teal,
+            ),
+            const SizedBox(height: 8),
+            _xrayLayerTile(
+              layer: 'L3 · Applet',
+              title: 'AID F07461706174616E0101',
+              detail: 'Bound email: ${_emailController.text.trim().isEmpty ? 'pending' : _emailController.text.trim()}',
+              color: T.skyDeep,
+            ),
+          ],
+        ),
+      );
+    }
 
+    final pose = switch (_signupStep) {
+      1 => const CardCameraPose(rotateX: 8, rotateY: -12, scale: 1.03),
+      2 => const CardCameraPose(rotateX: 10, rotateY: 6, scale: 0.98),
+      3 => const CardCameraPose(rotateX: 4, rotateY: 12, scale: 1.06),
+      _ => const CardCameraPose(rotateX: 6, rotateY: -6, scale: 1.0),
+    };
+
+    final activePin =
+        _pinConfirmPhase ? _confirmPinController.text : _pinController.text;
+
+    return GestureDetector(
+      onTap: _signupStep == 2
+          ? () => setState(() => _xrayLayerInspect = true)
+          : null,
+      child: TapatCard3D(
+        handle: _effectiveHandle,
+        holder: _nameController.text.trim().isNotEmpty
+            ? _nameController.text.trim().toUpperCase()
+            : 'NEW CARDHOLDER',
+        forgedPads: _signupStep == 1 ? 2 : 6,
+        litPads: _signupStep == 3 ? activePin.length : (_signupStep == 4 ? 6 : 2),
+        chipError: _pinShake,
+        armed: _signupStep == 4,
+        badge: _signupStep == 4 ? 'FORGE READY' : null,
+        cameraPose: pose,
+      ),
+    );
+  }
+
+  Widget _xrayLayerTile({
+    required String layer,
+    required String title,
+    required String detail,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: T.op(color, .08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: T.op(color, .22)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(layer, style: T.mono(10, w: T.w700, color: color)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: T.text(12.5, w: T.w700)),
+                Text(detail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: T.text(10.5, color: T.inkSubtle)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSignupView() {
     return ListView(
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 36),
       children: [
-        _buildAuthTopChrome(isSignIn: false),
-        _buildSignupStepBar(),
+        _buildTopChrome(
+          onBack: () {
+            if (_signupStep > 1) {
+              setState(() {
+                _signupStep--;
+                _pinConfirmPhase = false;
+              });
+            } else {
+              _switchView(
+                _hasRememberedAccount
+                    ? AuthView.quickUnlock
+                    : AuthView.landing,
+              );
+            }
+          },
+        ),
+        const SizedBox(height: 12),
+        _buildForgeStepBar(),
+        const SizedBox(height: 16),
+        _buildForgeHeroStage(),
         const SizedBox(height: 18),
+        if (_signupStep == 1) _buildForgeStep1Identity(),
+        if (_signupStep == 2) _buildForgeStep2Xray(),
+        if (_signupStep == 3) _buildForgeStep3Contacts(),
+        if (_signupStep == 4) _buildForgeStep4Seal(),
+      ],
+    );
+  }
 
-        if (_signupStep == 1) ...[
+  Widget _buildForgeStep1Identity() {
+    final ready = _nameController.text.trim().length >= 2 &&
+        _emailController.text.trim().isNotEmpty;
+    return Glass(
+      kind: GlassKind.strong,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('1 · Laser Etch Identity', style: T.text(16, w: T.w800)),
+          const SizedBox(height: 4),
+          Text(
+            'Engrave your cardholder name and @handle onto the hardware card.',
+            style: T.text(12, color: T.inkSubtle),
+          ),
+          const SizedBox(height: 14),
           Field(
             label: 'Full name',
             controller: _nameController,
             hint: 'e.g. Maria Clara Reyes',
-            onChanged: (_) => setState(() {}),
+            onChanged: (v) {
+              _syncHandleFromName(v);
+              setState(() {});
+            },
+          ),
+          Field(
+            label: 'Card @handle',
+            mono: true,
+            controller: _handleController,
+            hint: '@maria',
+            onChanged: (_) {
+              _handleManuallyEdited = true;
+              setState(() {});
+            },
           ),
           Field(
             label: 'Email',
@@ -1804,153 +1850,50 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
             hint: 'City, Province',
             onChanged: (_) => setState(() {}),
           ),
-          Row(
-            children: [
-              Expanded(
-                child: Field(
-                  label: 'Create 6-digit PIN',
-                  mono: true,
-                  controller: _pinController,
-                  hint: '••••••',
-                  obscure: true,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  maxLength: 6,
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Field(
-                  label: 'Confirm PIN',
-                  mono: true,
-                  controller: _confirmPinController,
-                  hint: '••••••',
-                  obscure: true,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  maxLength: 6,
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-            ],
-          ),
-          if (pinsMismatch)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10, left: 4),
-              child: Text(
-                'PINs don\'t match',
-                style: T.text(11.5, color: T.red400),
-              ),
-            ),
           Btn(
             width: double.infinity,
-            disabled: !step1Ready,
+            disabled: !ready,
             onTap: _validateStep1AndAdvance,
-            child: Row(
+            child: const Row(
               mainAxisSize: MainAxisSize.min,
-              children: const [
-                Text('Next: Biometric KYC'),
+              children: [
+                Text('Next: Inspect Silicon X-Ray'),
                 SizedBox(width: 6),
                 Icon(LucideIcons.chevronRight, size: 17),
               ],
             ),
           ),
-        ] else ...[
-          // Step 2: Real Camera ID Capture + ML Kit Face Liveness
-          PressScale(
-            onTap: _captureValidId,
-            child: Glass(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: T.op(
-                          _capturedIdPath != null ? T.emerald400 : T.teal,
-                          .18),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(
-                      _capturedIdPath != null
-                          ? LucideIcons.check
-                          : LucideIcons.camera,
-                      color:
-                          _capturedIdPath != null ? T.emerald300 : T.teal,
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Capture valid ID photo',
-                            style: T.text(14, w: T.w700)),
-                        const SizedBox(height: 2),
-                        Text(
-                          _capturedIdPath != null
-                              ? 'ID document captured ✓'
-                              : 'Passport, UMID or driver\'s license',
-                          style: T.text(11, color: T.white(.45)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(LucideIcons.chevronRight,
-                      size: 16, color: T.white(.35)),
-                ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildForgeStep2Xray() {
+    return Glass(
+      kind: GlassKind.strong,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text('2 · Provisioning Blueprint',
+                    style: T.text(16, w: T.w800)),
               ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          PressScale(
-            onTap: _startFaceLiveness,
-            child: Glass(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: T.op(T.emerald400, .16),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(
-                      _faceVerified
-                          ? LucideIcons.check
-                          : LucideIcons.scanFace,
-                      color: T.emerald300,
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Start live face verification',
-                            style: T.text(14, w: T.w700)),
-                        const SizedBox(height: 2),
-                        Text(
-                          _faceVerified
-                              ? 'ML Kit liveness confirmed ✓'
-                              : 'Center → Blink → Smile',
-                          style: T.text(11, color: T.white(.45)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(LucideIcons.chevronRight,
-                      size: 16, color: T.white(.35)),
-                ],
+              LinkText(
+                _xrayLayerInspect ? 'Show card' : 'Show X-Ray',
+                onTap: () =>
+                    setState(() => _xrayLayerInspect = !_xrayLayerInspect),
               ),
-            ),
+            ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 6),
+          Text(
+            'Your JCOP4 applet stores the cryptographic MAC key locally — zero card secrets ever touch cloud storage.',
+            style: T.text(12.5, color: T.inkMuted, height: 1.4),
+          ),
+          const SizedBox(height: 16),
           Row(
             children: [
               Btn.text(
@@ -1961,12 +1904,14 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
               const SizedBox(width: 10),
               Expanded(
                 child: Btn(
-                  disabled: _capturedIdPath == null || !_faceVerified,
-                  onTap: _advanceToBindStep,
-                  child: Row(
+                  onTap: () => setState(() {
+                    _signupStep = 3;
+                    _pinConfirmPhase = false;
+                  }),
+                  child: const Row(
                     mainAxisSize: MainAxisSize.min,
-                    children: const [
-                      Text('Continue to Bind Card'),
+                    children: [
+                      Text('Next: Program 6-Digit PIN'),
                       SizedBox(width: 6),
                       Icon(LucideIcons.chevronRight, size: 17),
                     ],
@@ -1975,24 +1920,177 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
               ),
             ],
           ),
-          if (_capturedIdPath == null || !_faceVerified) ...[
-            const SizedBox(height: 14),
-            Center(
-              child: LinkText(
-                'Device without camera? Complete Step 2 for emulator test',
-                onTap: () => setState(() {
-                  _capturedIdPath ??= 'emulator_verified_id';
-                  _faceVerified = true;
-                }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildForgeStep3Contacts() {
+    final activePin =
+        _pinConfirmPhase ? _confirmPinController.text : _pinController.text;
+    return Glass(
+      kind: GlassKind.strong,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                _pinConfirmPhase
+                    ? '3 · Confirm 6-Digit PIN'
+                    : '3 · Solder 6-Digit PIN',
+                style: T.text(16, w: T.w800),
               ),
+              if (_pinConfirmPhase)
+                LinkText(
+                  'Re-enter',
+                  onTap: () => setState(() {
+                    _pinConfirmPhase = false;
+                    _pinController.clear();
+                    _confirmPinController.clear();
+                  }),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _pinConfirmPhase
+                ? 'Tap all 6 gold contacts again to verify your PIN.'
+                : 'Each digit welds one contact pad onto your JCOP4 OwnerPIN.',
+            style: T.text(12, color: T.inkSubtle),
+          ),
+          PinDots(n: activePin.length, max: 6),
+          Numpad(
+            value: activePin,
+            max: 6,
+            onChanged: _onForgePinPadChanged,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildForgeStep4Seal() {
+    final kycDone = _capturedIdPath != null && _faceVerified;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PressScale(
+          onTap: _captureValidId,
+          child: Glass(
+            kind: _capturedIdPath != null ? GlassKind.tint : GlassKind.glass,
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: _capturedIdPath != null ? T.tealPale : T.skyPale,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    _capturedIdPath != null
+                        ? LucideIcons.check
+                        : LucideIcons.camera,
+                    color: _capturedIdPath != null ? T.tealDark : T.skyDeep,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Capture valid ID photo',
+                          style: T.text(14, w: T.w700)),
+                      const SizedBox(height: 2),
+                      Text(
+                        _capturedIdPath != null
+                            ? 'ID document verified ✓'
+                            : 'Passport, UMID or driver\'s license',
+                        style: T.text(11.5, color: T.inkSubtle),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(LucideIcons.chevronRight,
+                    size: 16, color: T.inkSubtle),
+              ],
             ),
-          ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        PressScale(
+          onTap: _startFaceLiveness,
+          child: Glass(
+            kind: _faceVerified ? GlassKind.tint : GlassKind.glass,
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: _faceVerified ? T.tealPale : T.skyPale,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    _faceVerified ? LucideIcons.check : LucideIcons.scanFace,
+                    color: _faceVerified ? T.tealDark : T.skyDeep,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Start live face verification',
+                          style: T.text(14, w: T.w700)),
+                      const SizedBox(height: 2),
+                      Text(
+                        _faceVerified
+                            ? 'ML Kit liveness confirmed ✓'
+                            : 'Center → Blink → Smile',
+                        style: T.text(11.5, color: T.inkSubtle),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(LucideIcons.chevronRight,
+                    size: 16, color: T.inkSubtle),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        SlideToConfirm(
+          label: kycDone
+              ? 'Slide to Forge Card & Bind NFC'
+              : 'Complete ID & Face Check First',
+          disabled: !kycDone,
+          onConfirm: _advanceToBindStep,
+        ),
+        if (!kycDone) ...[
+          const SizedBox(height: 14),
+          Center(
+            child: LinkText(
+              'Device without camera? Complete Step 2 for emulator test',
+              onTap: () => setState(() {
+                _capturedIdPath ??= 'emulator_verified_id';
+                _faceVerified = true;
+              }),
+            ),
+          ),
         ],
       ],
     );
   }
 
-  // ── Register / Bind JCOP4 Card View (Step 3 of 3) ─────────────────────────
+  // ── Register / Bind JCOP4 Card View ───────────────────────────────────────
 
   Widget _buildRegisterCardView() {
     final holderName = _nameController.text.trim();
@@ -2000,78 +2098,38 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 36),
       children: [
-        _buildAuthTopChrome(isSignIn: false),
-        _buildSignupStepBar(),
+        _buildTopChrome(
+          onBack: () => _switchView(AuthView.signup, resetSignupStep: 4),
+        ),
+        const SizedBox(height: 12),
+        _buildForgeStepBar(),
         const SizedBox(height: 18),
         Glass(
-          kind: GlassKind.tint,
-          padding: const EdgeInsets.all(24),
+          kind: GlassKind.strong,
+          padding: const EdgeInsets.all(22),
           child: Column(
             children: [
-              SizedBox(
-                width: 112,
-                height: 112,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    if (_cardStep == 'scanning')
-                      for (var i = 0; i < 3; i++)
-                        AnimatedBuilder(
-                          animation: _pulseController,
-                          builder: (_, _) {
-                            final p = ((_pulseController.value * 2.4 -
-                                        i * 0.8) /
-                                    2.4) %
-                                1.0;
-                            final pp = p < 0 ? p + 1 : p;
-                            return Opacity(
-                              opacity: (0.8 * (1 - pp)).clamp(0.0, 1.0),
-                              child: Transform.scale(
-                                scale: 0.55 + 0.95 * pp,
-                                child: Container(
-                                  width: 108,
-                                  height: 108,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: T.op(T.teal, .20),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                    Container(
-                      width: 72,
-                      height: 72,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: _cardStep == 'success'
-                            ? T.emerald
-                            : _cardStep == 'error'
-                                ? T.red500
-                                : T.teal,
-                      ),
-                      child: Icon(
-                        _cardStep == 'success'
-                            ? LucideIcons.checkCircle
-                            : (_cardStep == 'error'
-                                ? LucideIcons.shieldAlert
-                                : LucideIcons.nfc),
-                        color: Colors.white,
-                        size: 34,
-                      ),
-                    ),
-                  ],
-                ),
+              TapatCard3D(
+                compact: true,
+                handle: _effectiveHandle,
+                holder: holderName.isNotEmpty
+                    ? holderName.toUpperCase()
+                    : 'NEW CARDHOLDER',
+                forgedPads: 6,
+                litPads: 6,
+                nfcActive: _cardStep == 'scanning' || _cardStep == 'success',
+                armed: _cardStep == 'success',
+                chipError: _cardStep == 'error',
+                badge: _cardStep == 'success' ? 'PROVISIONED' : 'PROVISIONING',
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 18),
               Text(
                 _cardStep == 'success'
                     ? 'Account Saved & Card Bound'
                     : _cardStep == 'scanning'
                         ? 'Hold JCOP4 Card Steady...'
                         : 'Bind your JCOP4 card',
-                style: T.text(17, w: T.w800),
+                style: T.text(18, w: T.w800),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 6),
@@ -2080,10 +2138,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                     ? 'Turing Composition identity written for $holderName. Entering tap@tan...'
                     : _retrySecondsLeft > 0
                         ? 'Recognition failed — auto re-scanning in ${_retrySecondsLeft}s...'
-                        : 'Writes $holderName\'s encrypted identity to AID F07461706174616E0101 and binds the hardware UID to this account.',
+                        : 'Writes ${holderName.isEmpty ? 'your' : '$holderName\'s'} encrypted identity to AID F07461706174616E0101 and binds the hardware UID.',
                 style: T.text(
-                  12,
-                  color: _cardStep == 'error' ? T.red300 : T.white(.55),
+                  12.5,
+                  color: _cardStep == 'error' ? T.red500 : T.inkMuted,
                   height: 1.4,
                 ),
                 textAlign: TextAlign.center,
@@ -2109,8 +2167,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
               ),
               const SizedBox(height: 12),
               LinkText(
-                '‹ Back to KYC Step 2',
-                onTap: () => _switchView(AuthView.signup, resetSignupStep: 2),
+                '‹ Back to KYC & Seal',
+                onTap: () => _switchView(AuthView.signup, resetSignupStep: 4),
               ),
             ],
           ),
@@ -2125,12 +2183,20 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         _pulseController.isAnimating != _wantsPulse) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncAnimations());
     }
+
+    if (_showingSplash) {
+      return Scaffold(
+        backgroundColor: T.obsidian,
+        body: SplashIntro(onDone: _onSplashComplete),
+      );
+    }
+
     return Scaffold(
       backgroundColor: T.bg,
       body: AppBackground(
         child: SafeArea(
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
+            duration: const Duration(milliseconds: 240),
             child: KeyedSubtree(
               key: ValueKey(_view),
               child: switch (_view) {

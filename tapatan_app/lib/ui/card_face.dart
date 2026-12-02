@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import '../utils/lucide_icons.dart';
+import 'tapatan_brand.dart';
 import 'tokens.dart';
 
 /// Plain-data card (mirrors store.tsx CardT; no provider dependency).
@@ -47,28 +48,24 @@ RadialGradient _rad(double cx, double cy, double radius, Color c, [double stop =
 
 final Map<String, CardMaterial> kMaterials = {
   'obsidian': CardMaterial('Obsidian', [
-    _rad(.85, 0, 1.9, const Color.fromRGBO(6, 182, 212, .55)),
-    cssLinear(145, const [Color(0xFF1B2433), Color(0xFF05080F)], const [0, .7]),
-  ], const Color(0xFF05080F), const Color(0xFF22D3EE)),
-  'cyber': CardMaterial('Cyber Glass', [
-    _rad(.1, 0, 1.75, const Color.fromRGBO(34, 211, 238, .6)),
-    _rad(1, 1, 1.43, const Color.fromRGBO(99, 102, 241, .6), .6),
-  ], const Color(0xFF0B1424), const Color(0xFF67E8F9)),
-  'chrome': CardMaterial('Holo Chrome', [
-    cssLinear(135, const [Color(0xFFCBD5E1), Color(0xFF64748B), Color(0xFFE2E8F0), Color(0xFF94A3B8), Color(0xFF475569)], const [0, .3, .5, .7, 1]),
-  ], const Color(0xFF64748B), const Color(0xFF0F172A)),
-  'emerald': CardMaterial('Emerald', [
-    _rad(.9, 0, 1.59, const Color.fromRGBO(52, 211, 153, .6)),
-    cssLinear(145, const [Color(0xFF064E3B), Color(0xFF022C22)]),
-  ], const Color(0xFF022C22), const Color(0xFF6EE7B7)),
-  'indigo': CardMaterial('Indigo', [
-    _rad(.9, 0, 1.59, const Color.fromRGBO(167, 139, 250, .7)),
-    cssLinear(145, const [Color(0xFF312E81), Color(0xFF1E1B4B)]),
-  ], const Color(0xFF1E1B4B), const Color(0xFFC4B5FD)),
-  'amber': CardMaterial('Amber', [
-    _rad(.9, 0, 1.59, const Color.fromRGBO(251, 191, 36, .65)),
-    cssLinear(145, const [Color(0xFF3A2A0A), Color(0xFF0C0A05)]),
-  ], const Color(0xFF0C0A05), const Color(0xFFFCD34D)),
+    _rad(.15, .05, 1.25, const Color(0xFF1A273B)),
+    cssLinear(145, const [Color(0xFF0B111C), Color(0xFF05080E)], const [.45, 1]),
+  ], const Color(0xFF05080E), T.tealMint),
+  'cyber': CardMaterial('Ocean Blue', [
+    cssLinear(135, const [Color(0xFF0369A1), Color(0xFF0891B2), Color(0xFF0D9488)], const [0, .52, 1]),
+  ], const Color(0xFF0891B2), const Color(0xFFBAE6FD)),
+  'chrome': CardMaterial('Holo Silver', [
+    cssLinear(135, const [Color(0xFFF8FAFC), Color(0xFFCBD5E1), Color(0xFFE2E8F0)], const [0, .48, 1]),
+  ], const Color(0xFFCBD5E1), T.skyDeep),
+  'emerald': CardMaterial('Teal Mint', [
+    cssLinear(135, const [Color(0xFF0F766E), Color(0xFF0D9488), Color(0xFF14B8A6)], const [0, .52, 1]),
+  ], const Color(0xFF0D9488), T.tealPale),
+  'indigo': CardMaterial('Cobalt Sky', [
+    cssLinear(135, const [Color(0xFF1E3A8A), Color(0xFF0284C7), Color(0xFF0EA5E9)], const [0, .60, 1]),
+  ], const Color(0xFF0284C7), const Color(0xFF7DD3FC)),
+  'amber': CardMaterial('Deep Slate', [
+    cssLinear(135, const [Color(0xFF0F172A), Color(0xFF155E75), Color(0xFF0D9488)], const [0, .55, 1]),
+  ], const Color(0xFF0F172A), T.tealLight),
 };
 
 Widget _materialBg(CardMaterial m) => Stack(fit: StackFit.expand, children: [
@@ -224,11 +221,11 @@ class PassFace extends StatelessWidget {
                     Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(qr ? 'QR PASS' : 'BARCODE PASS', style: T.mono(8.5, color: T.white(.7), ls: 8.5 * .1)),
                       const SizedBox(height: 4),
-                      Text(card.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: T.text(17, w: T.w800, height: 1.25)),
+                      Text(card.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: T.text(17, w: T.w800, color: Colors.white, height: 1.25)),
                     ]),
                     Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text('CODE', style: T.mono(8, color: T.white(.6))),
-                      Text(card.code ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: T.mono(11)),
+                      Text(card.code ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: T.mono(11, color: Colors.white)),
                     ]),
                   ]),
                 ),
@@ -282,16 +279,13 @@ class CardFace extends StatelessWidget {
               child: Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                 Row(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                   Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text.rich(
-                      TextSpan(children: [
-                        const TextSpan(text: 'tap'),
-                        TextSpan(text: '@', style: TextStyle(color: m.accent)),
-                        const TextSpan(text: 'tan'),
-                      ]),
-                      style: T.text(small ? 15 : 17, w: T.w800, color: txt, height: 1, shadows: dark ? null : [Shadow(color: T.blk(.4), offset: const Offset(0, 1))]),
+                    TapatanLogo(
+                      size: TapatanLogoSize.xs,
+                      color: dark ? T.ink : Colors.white,
+                      accent: m.accent,
                     ),
                     const SizedBox(height: 4),
-                    Text(sub, style: T.mono(8.5, color: txt.withValues(alpha: .7), ls: 8.5 * .05)),
+                    Text(sub, style: T.mono(8.5, color: txt.withValues(alpha: .75), ls: 8.5 * .05)),
                   ]),
                   Icon(LucideIcons.nfc, size: 20, color: txt.withValues(alpha: .8)),
                 ]),
@@ -311,13 +305,13 @@ class CardFace extends StatelessWidget {
           ),
           if (frozen)
             ColoredBox(
-              color: const Color.fromRGBO(224, 242, 254, .30),
+              color: const Color.fromRGBO(224, 242, 254, .42),
               child: Center(
                 child: Container(
                   width: 48,
                   height: 48,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: T.white(.3)),
-                  child: const Icon(LucideIcons.lock, size: 20, color: Colors.white),
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: T.white(.88), boxShadow: T.pillShadow),
+                  child: const Icon(LucideIcons.lock, size: 20, color: T.skyDeep),
                 ),
               ),
             ),

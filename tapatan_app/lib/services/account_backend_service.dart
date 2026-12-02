@@ -116,6 +116,8 @@ class AccountRecord {
   final List<TransactionData> transactions;
   final int pinRetriesLeft;
   final String cardLifecycleState;
+  final String handle;
+  final bool cardRevoked;
   final String createdAt;
   final String lastLoginAt;
   final String updatedAt;
@@ -135,10 +137,34 @@ class AccountRecord {
     this.transactions = const [],
     this.pinRetriesLeft = 5,
     this.cardLifecycleState = 'ENROLLED',
+    this.handle = '',
+    this.cardRevoked = false,
     required this.createdAt,
     required this.lastLoginAt,
     required this.updatedAt,
   });
+
+  static String deriveHandle(
+    String name,
+    String email, {
+    String explicitHandle = '',
+  }) {
+    final cleanedExplicit = explicitHandle
+        .trim()
+        .replaceFirst(RegExp(r'^@+'), '')
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9_]'), '');
+    if (cleanedExplicit.isNotEmpty) return '@$cleanedExplicit';
+
+    final firstWord = name.trim().isNotEmpty
+        ? name.trim().split(RegExp(r'\s+')).first.toLowerCase()
+        : email.trim().split('@').first.toLowerCase();
+    final cleaned = firstWord.replaceAll(RegExp(r'[^a-z0-9_]'), '');
+    return cleaned.isNotEmpty ? '@$cleaned' : '@tapat';
+  }
+
+  String get displayHandle =>
+      deriveHandle(name, email, explicitHandle: handle);
 
   AccountRecord copyWith({
     String? name,
@@ -154,6 +180,8 @@ class AccountRecord {
     List<TransactionData>? transactions,
     int? pinRetriesLeft,
     String? cardLifecycleState,
+    String? handle,
+    bool? cardRevoked,
     String? lastLoginAt,
     String? updatedAt,
   }) {
@@ -172,6 +200,8 @@ class AccountRecord {
       transactions: transactions ?? this.transactions,
       pinRetriesLeft: pinRetriesLeft ?? this.pinRetriesLeft,
       cardLifecycleState: cardLifecycleState ?? this.cardLifecycleState,
+      handle: handle ?? this.handle,
+      cardRevoked: cardRevoked ?? this.cardRevoked,
       createdAt: createdAt,
       lastLoginAt: lastLoginAt ?? this.lastLoginAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -193,6 +223,8 @@ class AccountRecord {
         'transactions': transactions.map((t) => t.toJson()).toList(),
         'pinRetriesLeft': pinRetriesLeft,
         'cardLifecycleState': cardLifecycleState,
+        'handle': handle,
+        'cardRevoked': cardRevoked,
         'createdAt': createdAt,
         'lastLoginAt': lastLoginAt,
         'updatedAt': updatedAt,
@@ -233,6 +265,8 @@ class AccountRecord {
       pinRetriesLeft: (json['pinRetriesLeft'] as num?)?.toInt() ?? 5,
       cardLifecycleState:
           (json['cardLifecycleState'] ?? 'ENROLLED').toString(),
+      handle: (json['handle'] ?? '').toString().trim(),
+      cardRevoked: json['cardRevoked'] == true,
       createdAt: (json['createdAt'] ?? nowIso).toString(),
       lastLoginAt: (json['lastLoginAt'] ?? nowIso).toString(),
       updatedAt: (json['updatedAt'] ?? nowIso).toString(),
@@ -243,6 +277,7 @@ class AccountRecord {
 class AccountSummary {
   final String name;
   final String email;
+  final String handle;
   final String cardId;
   final String jcopCardUid;
   final double balance;
@@ -252,12 +287,16 @@ class AccountSummary {
   const AccountSummary({
     required this.name,
     required this.email,
+    this.handle = '',
     required this.cardId,
     required this.jcopCardUid,
     required this.balance,
     required this.transactionCount,
     required this.lastLoginAt,
   });
+
+  String get displayHandle =>
+      AccountRecord.deriveHandle(name, email, explicitHandle: handle);
 }
 
 class AccountAuthResult {
@@ -715,6 +754,7 @@ class AccountBackendService {
           (a) => AccountSummary(
             name: a.name,
             email: a.email,
+            handle: a.displayHandle,
             cardId: a.cardId,
             jcopCardUid: a.jcopCardUid,
             balance: a.balance,
@@ -768,6 +808,7 @@ class AccountBackendService {
     required String pin,
     String cardId = '',
     String jcopCardUid = '',
+    String handle = '',
   }) async {
     await initialize();
     final cleanName = name.trim();
@@ -776,6 +817,9 @@ class AccountBackendService {
     final cleanPin = pin.trim();
     final cleanCardId = cardId.trim();
     final cleanUid = jcopCardUid.trim().toUpperCase();
+    final cleanHandle = handle.trim().isNotEmpty
+        ? AccountRecord.deriveHandle(cleanName, cleanEmail, explicitHandle: handle)
+        : '';
 
     if (cleanName.length < 2) {
       return const AccountAuthResult(
@@ -817,6 +861,7 @@ class AccountBackendService {
           'pin': cleanPin,
           'cardId': cleanCardId,
           'jcopCardUid': cleanUid,
+          'handle': cleanHandle,
           'initialBalance': _configCache.initialWalletBalance,
         },
       );
@@ -837,6 +882,7 @@ class AccountBackendService {
         final synced = sanitizeAndSyncCards(remoteRec, _configCache);
         remoteRec = remoteRec.copyWith(
           virtualCards: synced,
+          handle: remoteRec.handle.isNotEmpty ? remoteRec.handle : cleanHandle,
           activeCardId: remoteRec.activeCardId.isNotEmpty
               ? remoteRec.activeCardId
               : synced.first.id,
@@ -922,6 +968,7 @@ class AccountBackendService {
       transactions: initialTx,
       pinRetriesLeft: _configCache.maxPinRetries,
       cardLifecycleState: cleanCardId.isNotEmpty ? 'ENROLLED' : 'unknown',
+      handle: cleanHandle,
       createdAt: nowIso,
       lastLoginAt: nowIso,
       updatedAt: nowIso,
@@ -1207,6 +1254,8 @@ class AccountBackendService {
       pinRetriesLeft:
           state.pinRetriesLeft >= 0 ? state.pinRetriesLeft : existing.pinRetriesLeft,
       cardLifecycleState: state.cardLifecycleState,
+      handle: state.handle.isNotEmpty ? state.handle : existing.handle,
+      cardRevoked: state.cardRevoked,
       updatedAt: nowIso,
     );
     updated = updated.copyWith(
@@ -1231,6 +1280,8 @@ class AccountBackendService {
           'transactions': updated.transactions.map((t) => t.toJson()).toList(),
           'cardLifecycleState': updated.cardLifecycleState,
           'pinRetriesLeft': updated.pinRetriesLeft,
+          'handle': updated.handle,
+          'cardRevoked': updated.cardRevoked,
         },
       ));
     }
@@ -1294,6 +1345,67 @@ class AccountBackendService {
     await _persistDatabase();
 
     return AccountAuthResult(success: true, account: updated);
+  }
+
+  /// Best-effort online reconciliation of an offline P2P card voucher claim.
+  /// Never throws or blocks offline operation when the backend is unreachable.
+  static Future<bool> settleOfflineVoucher({
+    required String tptxId,
+    required double amount,
+    required String senderHandle,
+    required String receiverEmail,
+    String? cardId,
+    String? cardUid,
+  }) async {
+    await initialize();
+    if (!_configCache.useRemoteBackend || _configCache.backendUrl.isEmpty) {
+      return false;
+    }
+    final remote = await _remoteRequest(
+      'POST',
+      '/api/vouchers/settle',
+      body: {
+        'tptxId': tptxId,
+        'amount': amount,
+        'senderHandle': senderHandle,
+        'receiverEmail': normalizeEmail(receiverEmail),
+        if (cardId != null && cardId.isNotEmpty) 'cardId': cardId,
+        if (cardUid != null && cardUid.isNotEmpty) 'cardUid': cardUid,
+        'settledAt': DateTime.now().toIso8601String(),
+      },
+    );
+    return remote != null && remote['success'] == true;
+  }
+
+  /// Best-effort online reconciliation of an offline POS debit detected on tap.
+  static Future<bool> settlePosDebit({
+    required String cardId,
+    required String cardUid,
+    required int walletSeq,
+    required double amount,
+    required String handle,
+    String merchant = 'POS Terminal',
+    String cryptogram = '',
+  }) async {
+    await initialize();
+    if (!_configCache.useRemoteBackend || _configCache.backendUrl.isEmpty) {
+      return false;
+    }
+    final remote = await _remoteRequest(
+      'POST',
+      '/api/pos/settle',
+      body: {
+        'cardId': cardId,
+        'cardUid': cardUid,
+        'walletSeq': walletSeq,
+        'amount': amount,
+        'handle': handle,
+        'merchant': merchant,
+        if (cryptogram.isNotEmpty) 'cryptogram': cryptogram,
+        'settledAt': DateTime.now().toIso8601String(),
+      },
+    );
+    return remote != null && remote['success'] == true;
   }
 }
 

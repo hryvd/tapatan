@@ -54,6 +54,10 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
   void _armPassiveNfcCheckoutListener() {
     _nfcRetryTimer?.cancel();
     PosNfcService.startPassiveCardListener(
+      getCartTotal: () {
+        final CartState c = ref.read(cartProvider);
+        return c.isEmpty ? null : c.total;
+      },
       onCardDetected: (Map<String, dynamic> cardRes) {
         if (!mounted || _isCheckoutOpen) return;
         if (cardRes['success'] != true || cardRes['approved'] != true) {
@@ -75,8 +79,13 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
             preVerifiedCardResult: cardRes,
           );
         } else {
+          final String handle = (cardRes['handle'] as String?) ?? '';
+          final double? bal = (cardRes['balance'] as num?)?.toDouble() ??
+              (cardRes['remainingBalance'] as num?)?.toDouble();
+          final String balSuffix =
+              bal != null ? ' · Bal ₱${bal.toStringAsFixed(2)}' : '';
           _showMessage(
-            'Tapat JCOP4 Card verified (${cardRes['cardId'] ?? 'TAPAT_JCOP4_8821'}). Add items to cart to auto-checkout.',
+            'Tapat JCOP4 Active (${handle.isNotEmpty ? handle : (cardRes['cardId'] ?? 'TAPAT_JCOP4_8821')}$balSuffix). Add items to cart to auto-checkout.',
           );
           _nfcRetryTimer?.cancel();
           _nfcRetryTimer = Timer(const Duration(seconds: 2), () {
@@ -324,9 +333,12 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
     String? cashError;
     String cardStage = 'idle'; // idle, reading, acknowledged, approved, error
     String cardStatusMsg =
-        'Tap authentic Tapat JCOP4 Smart Card to auto-approve payment';
-    String cardUid = '';
-    String cardId = '';
+        'Tap active Tapat JCOP4 Smart Card to verify & charge';
+    String cardUid = (preVerifiedCardResult?['uid'] as String?) ?? '';
+    String cardId = (preVerifiedCardResult?['cardId'] as String?) ?? '';
+    String cardHandle = (preVerifiedCardResult?['handle'] as String?) ?? '';
+    double? cardRemainingBal =
+        (preVerifiedCardResult?['remainingBalance'] as num?)?.toDouble();
     bool isAutoApprovingCard = false;
     bool dialogClosed = false;
     int retrySecondsLeft = 0;
@@ -445,13 +457,19 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
                   setS(() {
                     cardStage = stage;
                     cardStatusMsg = message;
-                    if (details != null) {
-                      cardUid = (details['uid'] as String?) ?? cardUid;
-                      cardId = (details['cardId'] as String?) ?? cardId;
-                      if (details['token'] != null) {
-                        javaCardCtrl.text = details['token'].toString();
+                      if (details != null) {
+                        cardUid = (details['uid'] as String?) ?? cardUid;
+                        cardId = (details['cardId'] as String?) ?? cardId;
+                        cardHandle =
+                            (details['handle'] as String?) ?? cardHandle;
+                        cardRemainingBal =
+                            (details['remainingBalance'] as num?)?.toDouble() ??
+                                (details['balance'] as num?)?.toDouble() ??
+                                cardRemainingBal;
+                        if (details['token'] != null) {
+                          javaCardCtrl.text = details['token'].toString();
+                        }
                       }
-                    }
                   });
                 },
               );
@@ -488,13 +506,18 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
                 if (!dialogClosed && ctx2.mounted) {
                   setS(() {
                     cardStage = 'error';
+                    cardUid = (res['uid'] as String?) ?? cardUid;
+                    cardId = (res['cardId'] as String?) ?? cardId;
+                    cardHandle = (res['handle'] as String?) ?? cardHandle;
+                    cardRemainingBal =
+                        (res['balance'] as num?)?.toDouble() ?? cardRemainingBal;
                     cardStatusMsg = (res['error'] as String?) ??
-                        'Unauthorized NFC Card: Only authentic Tapat JCOP4 Smart Cards with Turing Composition are accepted.';
+                        'Unauthorized NFC Card: Only active Tapat JCOP4 Smart Cards with Turing Composition are accepted.';
                   });
                   start5SecDialogRetry();
                 }
               }
-            }
+            };
 
             if (!listenerInitialized) {
               listenerInitialized = true;
@@ -803,6 +826,18 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
                                   retrySecondsLeft > 0
                                       ? 'Re-scanning in ${retrySecondsLeft}s (Tap to Scan Now)'
                                       : 'Retry Tapat Card Tap',
+                                ),
+                              ),
+                            ],
+                            if (cardHandle.isNotEmpty || cardRemainingBal != null) ...<Widget>[
+                              const SizedBox(height: 6),
+                              Text(
+                                '${cardHandle.isNotEmpty ? 'Card Account: $cardHandle' : ''}${cardRemainingBal != null ? '${cardHandle.isNotEmpty ? ' · ' : ''}Chip Bal ₱${cardRemainingBal!.toStringAsFixed(2)}' : ''}',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: c.primaryDark,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ],

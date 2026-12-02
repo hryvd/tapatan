@@ -1,5 +1,5 @@
 // converted by version  [v3.0.5]
-// on Sun Nov 08 10:33:34 PST 2026
+// on Wed Dec 02 14:02:22 PST 2026
 
 .package com/tapatan/card {
 	.aid 0xF0:0x74:0x61:0x70:0x61:0x74:0x61:0x6E;
@@ -29,11 +29,9 @@
 		// 5
 		instanceFieldRef short TapatMFAApplet/storedDataLength;
 		// 6
-		staticMethodRef 1.14.0(B)Ljavacard/security/RandomData;;		// javacard/security/RandomData.getInstance(B)Ljavacard/security/RandomData;
-			.descriptor	Ljavacard/security/RandomData;	1.14;
-
+		instanceFieldRef short TapatMFAApplet/authCounter;
 		// 7
-		.classRef 0.9;		// javacard/framework/OwnerPIN
+		instanceFieldRef short TapatMFAApplet/writeCounter;
 		// 8
 		staticMethodRef 0.8.13(SB)[B;		// javacard/framework/JCSystem.makeTransientByteArray(SB)[B
 		// 9
@@ -69,43 +67,33 @@
 		// 24
 		staticMethodRef 0.16.0([BS[BSS)B;		// javacard/framework/Util.arrayCompare([BS[BSS)B
 		// 25
-		virtualMethodRef 0.10.1()[B;		// getBuffer()[B
-		// 26
-		virtualMethodRef 0.3.3()Z;		// selectingApplet()Z
-		// 27
 		staticMethodRef TapatMFAApplet/buildTuringFrame([BSS[B)S;
-		// 28
+		// 26
 		virtualMethodRef 0.10.8(SS)V;		// setOutgoingAndSend(SS)V
+		// 27
+		virtualMethodRef 0.10.1()[B;		// getBuffer()[B
+		// 28
+		virtualMethodRef 0.3.3()Z;		// selectingApplet()Z
 		// 29
-		staticMethodRef TapatMFAApplet/handleInternalAuthenticate(Ljavacard/framework/APDU;[B)V;
+		staticMethodRef TapatMFAApplet/sendPrimary(Ljavacard/framework/APDU;[BZ)V;
 			.descriptor	Ljavacard/framework/APDU;	0.10;
 
 		// 30
-		staticMethodRef TapatMFAApplet/handleVerifyPin(Ljavacard/framework/APDU;[B)V;
-			.descriptor	Ljavacard/framework/APDU;	0.10;
-
+		virtualMethodRef 0.10.6()S;		// setIncomingAndReceive()S
 		// 31
-		staticMethodRef TapatMFAApplet/handleChangePin(Ljavacard/framework/APDU;[B)V;
-			.descriptor	Ljavacard/framework/APDU;	0.10;
-
+		staticMethodRef TapatMFAApplet/decodeAndVerifyTuringFrame([BSS)S;
 		// 32
-		staticMethodRef TapatMFAApplet/handleStoreData(Ljavacard/framework/APDU;[B)V;
-			.descriptor	Ljavacard/framework/APDU;	0.10;
+		staticMethodRef 1.14.0(B)Ljavacard/security/RandomData;;		// javacard/security/RandomData.getInstance(B)Ljavacard/security/RandomData;
+			.descriptor	Ljavacard/security/RandomData;	1.14;
 
 		// 33
-		staticMethodRef TapatMFAApplet/handleGetData(Ljavacard/framework/APDU;[B)V;
-			.descriptor	Ljavacard/framework/APDU;	0.10;
-
-		// 34
-		virtualMethodRef 0.10.6()S;		// setIncomingAndReceive()S
-		// 35
-		staticMethodRef TapatMFAApplet/decodeAndVerifyTuringFrame([BSS)S;
-		// 36
 		virtualMethodRef 0.9.2()B;		// getTriesRemaining()B
-		// 37
+		// 34
 		virtualMethodRef 0.9.6()V;		// resetAndUnblock()V
-		// 38
+		// 35
 		virtualMethodRef 0.9.1([BSB)Z;		// check([BSB)Z
+		// 36
+		.classRef 0.9;		// javacard/framework/OwnerPIN
 	}
 
 	.class public TapatMFAApplet 0 extends 0.3 {		// extends javacard/framework/Applet
@@ -117,19 +105,19 @@
 			private byte[] turingState 3;		// [B
 			private byte[] storedData 4;		// [B
 			private short storedDataLength 5;		// S
+			private short writeCounter 6;		// S
+			private short authCounter 7;		// S
 			public static final byte INS_GET_CHALLENGE = -124;		// B
 			public static final byte INS_INTERNAL_AUTHENTICATE = -120;		// B
 			public static final byte INS_VERIFY_PIN = 32;		// B
 			public static final byte INS_CHANGE_PIN = 36;		// B
 			public static final byte INS_GET_DATA = -54;		// B
 			public static final byte INS_STORE_DATA = -30;		// B
-			public static final short SW_WRONG_PIN_PREFIX = 25536;		// S
-			public static final short SW_PIN_BLOCKED = 27011;		// S
 			private static final byte PIN_MAX_TRIES = 5;		// B
 			private static final byte PIN_MAX_SIZE = 8;		// B
 			private static final byte[] DEFAULT_PIN = {49,50,51,52,53,54};		// [B
 			private static final byte[] TURING_KEY = {84,65,80,65,84,95,84,85,82,73,78,71,95,75,69,89};		// [B
-			private static final byte[] DEFAULT_IDENTITY_JSON = {123,34,116,97,112,97,116,97,110,95,105,100,34,58,34,84,65,80,65,84,95,74,67,79,80,52,95,56,56,50,49,34,44,34,99,97,114,100,73,100,34,58,34,84,65,80,65,84,95,74,67,79,80,52,95,56,56,50,49,34,44,34,111,119,110,101,114,34,58,34,34,44,34,110,97,109,101,34,58,34,34,125};		// [B
+			private static final byte[] DEFAULT_IDENTITY_JSON = {123,34,116,97,112,97,116,97,110,95,105,100,34,58,34,84,65,80,65,84,95,74,67,79,80,52,95,56,56,50,49,34,125};		// [B
 			private static final short MAX_TOKEN_SIZE = 128;		// S
 			private static final short TURING_HEADER_LEN = 14;		// S
 		}
@@ -155,7 +143,7 @@
 				L0:	aload_0;
 					invokespecial 10;		// javacard/framework/Applet.<init>()V
 					aload_0;
-					new 7;		// javacard/framework/OwnerPIN
+					new 36;		// javacard/framework/OwnerPIN
 					dup;
 					sconst_5;
 					bspush 8;
@@ -168,7 +156,7 @@
 					invokevirtual 14;		// update([BSB)V
 					aload_0;
 					sconst_2;
-					invokestatic 6;		// javacard/security/RandomData.getInstance(B)Ljavacard/security/RandomData;
+					invokestatic 32;		// javacard/security/RandomData.getInstance(B)Ljavacard/security/RandomData;
 					putfield_a 1;		// reference com/tapatan/card/TapatMFAApplet.rng
 					aload_0;
 					bspush 8;
@@ -533,59 +521,71 @@
 					sreturn;
 		}
 
+		.method private sendPrimary(Ljavacard/framework/APDU;[BZ)V {
+			.stack 7;
+			.locals 1;
+
+			.descriptor	Ljavacard/framework/APDU;	0.10;
+
+				L0:	sload_3;
+					ifeq L4;
+				L1:	getfield_s_this 5;		// short com/tapatan/card/TapatMFAApplet.storedDataLength
+					sconst_2;
+					if_scmple L4;
+				L2:	getfield_a_this 4;		// reference com/tapatan/card/TapatMFAApplet.storedData
+					sconst_2;
+					baload;
+					bspush 116;
+					if_scmpeq L4;
+				L3:	sconst_1;
+					goto L5;
+				L4:	sconst_0;
+				L5:	sstore 4;
+					aload_1;
+					sconst_0;
+					aload_0;
+					sload 4;
+					ifeq L7;
+				L6:	getstatic_a 12;		// reference com/tapatan/card/TapatMFAApplet.DEFAULT_IDENTITY_JSON
+					goto L8;
+				L7:	getfield_a_this 4;		// reference com/tapatan/card/TapatMFAApplet.storedData
+				L8:	sconst_0;
+					sload 4;
+					ifeq L10;
+				L9:	getstatic_a 12;		// reference com/tapatan/card/TapatMFAApplet.DEFAULT_IDENTITY_JSON
+					arraylength;
+					goto L11;
+				L10:	getfield_s_this 5;		// short com/tapatan/card/TapatMFAApplet.storedDataLength
+				L11:	aload_2;
+					invokespecial 25;		// com/tapatan/card/TapatMFAApplet.buildTuringFrame([BSS[B)S
+					invokevirtual 26;		// setOutgoingAndSend(SS)V
+					return;
+		}
+
 		.method public process(Ljavacard/framework/APDU;)V 7 {
 			.stack 7;
-			.locals 4;
+			.locals 3;
 
 			.descriptor	Ljavacard/framework/APDU;	0.10;
 
 				L0:	aload_1;
-					invokevirtual 25;		// getBuffer()[B
+					invokevirtual 27;		// getBuffer()[B
 					astore_2;
 					aload_0;
-					invokevirtual 26;		// selectingApplet()Z
-					ifeq L14;
+					invokevirtual 28;		// selectingApplet()Z
+					ifeq L4;
 				L1:	aload_2;
 					sconst_3;
 					baload;
 					sconst_1;
-					if_scmpne L13;
-				L2:	getfield_s_this 5;		// short com/tapatan/card/TapatMFAApplet.storedDataLength
-					sconst_2;
-					if_scmple L5;
-				L3:	getfield_a_this 4;		// reference com/tapatan/card/TapatMFAApplet.storedData
-					sconst_2;
-					baload;
-					bspush 116;
-					if_scmpeq L5;
-				L4:	sconst_1;
-					goto L6;
-				L5:	sconst_0;
-				L6:	sstore_3;
-					sload_3;
-					ifeq L8;
-				L7:	getstatic_a 12;		// reference com/tapatan/card/TapatMFAApplet.DEFAULT_IDENTITY_JSON
-					goto L9;
-				L8:	getfield_a_this 4;		// reference com/tapatan/card/TapatMFAApplet.storedData
-				L9:	astore 4;
-					sload_3;
-					ifeq L11;
-				L10:	getstatic_a 12;		// reference com/tapatan/card/TapatMFAApplet.DEFAULT_IDENTITY_JSON
-					arraylength;
-					goto L12;
-				L11:	getfield_s_this 5;		// short com/tapatan/card/TapatMFAApplet.storedDataLength
-				L12:	sstore 5;
+					if_scmpne L3;
+				L2:	aload_0;
 					aload_1;
-					sconst_0;
-					aload_0;
-					aload 4;
-					sconst_0;
-					sload 5;
 					aload_2;
-					invokespecial 27;		// com/tapatan/card/TapatMFAApplet.buildTuringFrame([BSS[B)S
-					invokevirtual 28;		// setOutgoingAndSend(SS)V
+					sconst_1;
+					invokespecial 29;		// com/tapatan/card/TapatMFAApplet.sendPrimary(Ljavacard/framework/APDU;[BZ)V
 					return;
-				L13:	getfield_a_this 1;		// reference com/tapatan/card/TapatMFAApplet.rng
+				L3:	getfield_a_this 1;		// reference com/tapatan/card/TapatMFAApplet.rng
 					getfield_a_this 2;		// reference com/tapatan/card/TapatMFAApplet.lastCardNonce
 					sconst_0;
 					bspush 8;
@@ -616,13 +616,13 @@
 					aload_1;
 					sconst_0;
 					bspush 12;
-					invokevirtual 28;		// setOutgoingAndSend(SS)V
+					invokevirtual 26;		// setOutgoingAndSend(SS)V
 					return;
-				L14:	aload_2;
+				L4:	aload_2;
 					sconst_1;
 					baload;
-					slookupswitch L21 6 -124 L15 -120 L16 -54 L20 -30 L19 32 L17 36 L18;
-				L15:	getfield_a_this 1;		// reference com/tapatan/card/TapatMFAApplet.rng
+					slookupswitch L37 6 -124 L5 -120 L6 -54 L28 -30 L27 32 L7 36 L23;
+				L5:	getfield_a_this 1;		// reference com/tapatan/card/TapatMFAApplet.rng
 					getfield_a_this 2;		// reference com/tapatan/card/TapatMFAApplet.lastCardNonce
 					sconst_0;
 					bspush 8;
@@ -637,248 +637,213 @@
 					aload_1;
 					sconst_0;
 					bspush 8;
-					invokevirtual 28;		// setOutgoingAndSend(SS)V
-					goto L22;
-				L16:	aload_0;
-					aload_1;
+					invokevirtual 26;		// setOutgoingAndSend(SS)V
+					goto_w L38;
+				L6:	aload_0;
 					aload_2;
-					invokespecial 29;		// com/tapatan/card/TapatMFAApplet.handleInternalAuthenticate(Ljavacard/framework/APDU;[B)V
-					goto L22;
-				L17:	aload_0;
-					aload_1;
-					aload_2;
-					invokespecial 30;		// com/tapatan/card/TapatMFAApplet.handleVerifyPin(Ljavacard/framework/APDU;[B)V
-					goto L22;
-				L18:	aload_0;
-					aload_1;
-					aload_2;
-					invokespecial 31;		// com/tapatan/card/TapatMFAApplet.handleChangePin(Ljavacard/framework/APDU;[B)V
-					goto L22;
-				L19:	aload_0;
-					aload_1;
-					aload_2;
-					invokespecial 32;		// com/tapatan/card/TapatMFAApplet.handleStoreData(Ljavacard/framework/APDU;[B)V
-					goto L22;
-				L20:	aload_0;
-					aload_1;
-					aload_2;
-					invokespecial 33;		// com/tapatan/card/TapatMFAApplet.handleGetData(Ljavacard/framework/APDU;[B)V
-					goto L22;
-				L21:	sspush 27904;
-					invokestatic 23;		// javacard/framework/ISOException.throwIt(S)V
-				L22:	return;
-		}
-
-		.method private handleInternalAuthenticate(Ljavacard/framework/APDU;[B)V {
-			.stack 7;
-			.locals 3;
-
-			.descriptor	Ljavacard/framework/APDU;	0.10;
-
-				L0:	aload_1;
-					invokevirtual 34;		// setIncomingAndReceive()S
-					sstore_3;
 					sconst_5;
-					sstore 4;
-					aload_0;
+					aload_1;
+					invokevirtual 30;		// setIncomingAndReceive()S
+					invokespecial 31;		// com/tapatan/card/TapatMFAApplet.decodeAndVerifyTuringFrame([BSS)S
+					sstore_3;
 					aload_2;
-					sload 4;
-					sload_3;
-					invokespecial 35;		// com/tapatan/card/TapatMFAApplet.decodeAndVerifyTuringFrame([BSS)S
-					sstore 5;
-					aload_2;
-					sload 4;
-					bspush 14;
-					sadd;
+					bspush 19;
 					aload_2;
 					bspush 64;
-					sload 5;
+					sload_3;
 					invokestatic 13;		// javacard/framework/Util.arrayCopyNonAtomic([BS[BSS)S
 					pop;
+					aload_0;
+					dup;
+					getfield_s 6;		// short com/tapatan/card/TapatMFAApplet.authCounter
+					sconst_1;
+					sadd;
+					putfield_s 6;		// short com/tapatan/card/TapatMFAApplet.authCounter
 					aload_1;
 					sconst_0;
 					aload_0;
 					aload_2;
 					bspush 64;
-					sload 5;
+					sload_3;
 					aload_2;
-					invokespecial 27;		// com/tapatan/card/TapatMFAApplet.buildTuringFrame([BSS[B)S
-					invokevirtual 28;		// setOutgoingAndSend(SS)V
-					return;
-		}
-
-		.method private handleVerifyPin(Ljavacard/framework/APDU;[B)V {
-			.stack 5;
-			.locals 2;
-
-			.descriptor	Ljavacard/framework/APDU;	0.10;
-
-				L0:	aload_2;
+					invokespecial 25;		// com/tapatan/card/TapatMFAApplet.buildTuringFrame([BSS[B)S
+					invokevirtual 26;		// setOutgoingAndSend(SS)V
+					goto_w L38;
+				L7:	aload_2;
 					sconst_4;
 					baload;
-					ifne L2;
-				L1:	sconst_0;
-					goto L3;
-				L2:	aload_1;
-					invokevirtual 34;		// setIncomingAndReceive()S
-				L3:	sstore_3;
-					sload_3;
-					ifne L7;
-				L4:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
-					invokevirtual 36;		// getTriesRemaining()B
-					ifne L6;
-				L5:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
-					invokevirtual 37;		// resetAndUnblock()V
-				L6:	sspush 25536;
+					ifne L9;
+				L8:	sconst_0;
+					goto L10;
+				L9:	aload_1;
+					invokevirtual 30;		// setIncomingAndReceive()S
+				L10:	sstore_3;
 					getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
-					invokevirtual 36;		// getTriesRemaining()B
+					invokevirtual 33;		// getTriesRemaining()B
+					ifne L12;
+				L11:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
+					invokevirtual 34;		// resetAndUnblock()V
+				L12:	sload_3;
+					ifne L14;
+				L13:	sspush 25536;
+					getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
+					invokevirtual 33;		// getTriesRemaining()B
 					sor;
 					invokestatic 23;		// javacard/framework/ISOException.throwIt(S)V
-				L7:	sload_3;
+				L14:	sload_3;
 					sconst_4;
-					if_scmpeq L9;
-				L8:	sload_3;
+					if_scmpeq L16;
+				L15:	sload_3;
 					bspush 6;
-					if_scmpne L11;
-				L9:	aload_2;
+					if_scmpne L18;
+				L16:	aload_2;
 					sconst_5;
 					getstatic_a 11;		// reference com/tapatan/card/TapatMFAApplet.DEFAULT_PIN
 					sconst_0;
 					sload_3;
 					invokestatic 24;		// javacard/framework/Util.arrayCompare([BS[BSS)B
-					ifne L11;
-				L10:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
-					invokevirtual 37;		// resetAndUnblock()V
+					ifne L18;
+				L17:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
+					invokevirtual 34;		// resetAndUnblock()V
 					return;
-				L11:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
-					invokevirtual 36;		// getTriesRemaining()B
-					ifne L13;
-				L12:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
-					invokevirtual 37;		// resetAndUnblock()V
-				L13:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
+				L18:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
 					aload_2;
 					sconst_5;
 					sload_3;
 					s2b;
-					invokevirtual 38;		// check([BSB)Z
-					ifne L18;
-				L14:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
-					invokevirtual 36;		// getTriesRemaining()B
+					invokevirtual 35;		// check([BSB)Z
+					ifne_w L38;
+				L19:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
+					invokevirtual 33;		// getTriesRemaining()B
 					sstore 4;
 					sload 4;
-					ifne L16;
-				L15:	sspush 27011;
-					goto L17;
-				L16:	sspush 25536;
+					ifne L21;
+				L20:	sspush 27011;
+					goto L22;
+				L21:	sspush 25536;
 					sload 4;
 					sor;
-				L17:	invokestatic 23;		// javacard/framework/ISOException.throwIt(S)V
-				L18:	return;
-		}
-
-		.method private handleChangePin(Ljavacard/framework/APDU;[B)V {
-			.stack 4;
-			.locals 1;
-
-			.descriptor	Ljavacard/framework/APDU;	0.10;
-
-				L0:	aload_1;
-					invokevirtual 34;		// setIncomingAndReceive()S
+				L22:	invokestatic 23;		// javacard/framework/ISOException.throwIt(S)V
+					goto_w L38;
+				L23:	aload_1;
+					invokevirtual 30;		// setIncomingAndReceive()S
 					sstore_3;
 					sload_3;
 					sconst_4;
-					if_scmplt L2;
-				L1:	sload_3;
+					if_scmplt L25;
+				L24:	sload_3;
 					bspush 8;
-					if_scmple L3;
-				L2:	sspush 26368;
+					if_scmple L26;
+				L25:	sspush 26368;
 					invokestatic 23;		// javacard/framework/ISOException.throwIt(S)V
-				L3:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
+				L26:	getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
 					aload_2;
 					sconst_5;
 					sload_3;
 					s2b;
 					invokevirtual 14;		// update([BSB)V
 					getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
-					invokevirtual 37;		// resetAndUnblock()V
-					return;
-		}
-
-		.method private handleStoreData(Ljavacard/framework/APDU;[B)V {
-			.stack 5;
-			.locals 2;
-
-			.descriptor	Ljavacard/framework/APDU;	0.10;
-
-				L0:	aload_1;
-					invokevirtual 34;		// setIncomingAndReceive()S
-					sstore_3;
-					aload_0;
+					invokevirtual 34;		// resetAndUnblock()V
+					goto_w L38;
+				L27:	aload_0;
 					aload_2;
 					sconst_5;
-					sload_3;
-					invokespecial 35;		// com/tapatan/card/TapatMFAApplet.decodeAndVerifyTuringFrame([BSS)S
-					sstore 4;
+					aload_1;
+					invokevirtual 30;		// setIncomingAndReceive()S
+					invokespecial 31;		// com/tapatan/card/TapatMFAApplet.decodeAndVerifyTuringFrame([BSS)S
+					sstore_3;
 					aload_2;
 					bspush 19;
 					getfield_a_this 4;		// reference com/tapatan/card/TapatMFAApplet.storedData
 					sconst_0;
-					sload 4;
+					sload_3;
 					invokestatic 13;		// javacard/framework/Util.arrayCopyNonAtomic([BS[BSS)S
 					pop;
-					sload 4;
+					sload_3;
 					putfield_s_this 5;		// short com/tapatan/card/TapatMFAApplet.storedDataLength
-					return;
-		}
-
-		.method private handleGetData(Ljavacard/framework/APDU;[B)V {
-			.stack 7;
-			.locals 4;
-
-			.descriptor	Ljavacard/framework/APDU;	0.10;
-
-				L0:	aload_2;
+					aload_0;
+					dup;
+					getfield_s 7;		// short com/tapatan/card/TapatMFAApplet.writeCounter
+					sconst_1;
+					sadd;
+					putfield_s 7;		// short com/tapatan/card/TapatMFAApplet.writeCounter
+					goto L38;
+				L28:	aload_2;
 					sconst_2;
 					baload;
 					sstore_3;
 					sload_3;
-					sconst_1;
-					if_scmpne L4;
-				L1:	getfield_s_this 5;		// short com/tapatan/card/TapatMFAApplet.storedDataLength
+					sconst_3;
+					if_scmpne L33;
+				L29:	aload_2;
+					bspush 64;
 					sconst_2;
-					if_scmple L4;
-				L2:	getfield_a_this 4;		// reference com/tapatan/card/TapatMFAApplet.storedData
-					sconst_2;
-					baload;
-					bspush 116;
-					if_scmpeq L4;
-				L3:	sconst_1;
-					goto L5;
-				L4:	sconst_0;
-				L5:	sstore 4;
-					sload 4;
-					ifeq L7;
-				L6:	getstatic_a 12;		// reference com/tapatan/card/TapatMFAApplet.DEFAULT_IDENTITY_JSON
-					goto L8;
-				L7:	getfield_a_this 4;		// reference com/tapatan/card/TapatMFAApplet.storedData
-				L8:	astore 5;
-					sload 4;
-					ifeq L10;
-				L9:	getstatic_a 12;		// reference com/tapatan/card/TapatMFAApplet.DEFAULT_IDENTITY_JSON
-					arraylength;
-					goto L11;
-				L10:	getfield_s_this 5;		// short com/tapatan/card/TapatMFAApplet.storedDataLength
-				L11:	sstore 6;
+					bastore;
+					aload_2;
+					bspush 65;
+					sconst_0;
+					bastore;
+					aload_2;
+					bspush 66;
+					getfield_s_this 5;		// short com/tapatan/card/TapatMFAApplet.storedDataLength
+					ifle L31;
+				L30:	sconst_1;
+					goto L32;
+				L31:	sconst_0;
+				L32:	bastore;
+					aload_2;
+					bspush 67;
+					getfield_a_this 0;		// reference com/tapatan/card/TapatMFAApplet.pin
+					invokevirtual 33;		// getTriesRemaining()B
+					bastore;
+					aload_2;
+					bspush 68;
+					getfield_s_this 7;		// short com/tapatan/card/TapatMFAApplet.writeCounter
+					bspush 8;
+					sshr;
+					s2b;
+					bastore;
+					aload_2;
+					bspush 69;
+					getfield_s_this 7;		// short com/tapatan/card/TapatMFAApplet.writeCounter
+					s2b;
+					bastore;
+					aload_2;
+					bspush 70;
+					getfield_s_this 6;		// short com/tapatan/card/TapatMFAApplet.authCounter
+					bspush 8;
+					sshr;
+					s2b;
+					bastore;
+					aload_2;
+					bspush 71;
+					getfield_s_this 6;		// short com/tapatan/card/TapatMFAApplet.authCounter
+					s2b;
+					bastore;
 					aload_1;
 					sconst_0;
 					aload_0;
-					aload 5;
-					sconst_0;
-					sload 6;
 					aload_2;
-					invokespecial 27;		// com/tapatan/card/TapatMFAApplet.buildTuringFrame([BSS[B)S
-					invokevirtual 28;		// setOutgoingAndSend(SS)V
+					bspush 64;
+					bspush 8;
+					aload_2;
+					invokespecial 25;		// com/tapatan/card/TapatMFAApplet.buildTuringFrame([BSS[B)S
+					invokevirtual 26;		// setOutgoingAndSend(SS)V
 					return;
+				L33:	aload_0;
+					aload_1;
+					aload_2;
+					sload_3;
+					sconst_1;
+					if_scmpne L35;
+				L34:	sconst_1;
+					goto L36;
+				L35:	sconst_0;
+				L36:	invokespecial 29;		// com/tapatan/card/TapatMFAApplet.sendPrimary(Ljavacard/framework/APDU;[BZ)V
+					goto L38;
+				L37:	sspush 27904;
+					invokestatic 23;		// javacard/framework/ISOException.throwIt(S)V
+				L38:	return;
 		}
 
 	}

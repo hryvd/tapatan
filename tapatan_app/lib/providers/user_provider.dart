@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/account_backend_service.dart';
+import '../services/card_revocation_service.dart';
+import '../services/offline_voucher_ledger.dart';
 import '../utils/lucide_icons.dart';
 
 // ── Models ──────────────────────────────────────────────────────────────────
@@ -189,6 +193,30 @@ class UserState {
   /// Hardware UID of the physical JCOP4 J3R150 card, read via ISO 14443 layer.
   final String jcopCardUid;
 
+  /// Optional custom `@handle` (e.g. `@maria`).
+  final String handle;
+
+  /// Whether the physical JCOP4 card is currently reported lost / revoked.
+  final bool cardRevoked;
+
+  // ── TCW2 Card-as-Wallet & Offline Transfer Sync State ────────────────────
+
+  /// Last known monotonic wallet sequence number synced with the JCOP4 chip.
+  final int lastCardWalletSeq;
+
+  /// Last wallet balance synced onto the JCOP4 chip (`null` if never synced).
+  final double? cardSyncedBalance;
+
+  /// Unix epoch seconds until the on-card `ACTIVE` tap-to-pay window expires.
+  final int cardActiveUntilEpoch;
+
+  /// Whether POS terminals should automatically lock the card back to `IDLE`
+  /// after a single tap purchase instead of keeping the 5-minute active window.
+  final bool singleTapAutoLock;
+
+  /// Unclaimed offline transfers currently escrowed on the user's JCOP4 card.
+  final List<EscrowedVoucher> escrowedVouchers;
+
   // ── Sar-E integration ────────────────────────────────────────────────────
 
   /// Pending payment order from the Sar-E store. null when no pending payment.
@@ -207,8 +235,46 @@ class UserState {
     this.pinRetriesLeft = -1,
     this.cardLifecycleState = 'unknown',
     this.jcopCardUid = '',
+    this.handle = '',
+    this.cardRevoked = false,
+    this.lastCardWalletSeq = 0,
+    this.cardSyncedBalance,
+    this.cardActiveUntilEpoch = 0,
+    this.singleTapAutoLock = false,
+    this.escrowedVouchers = const [],
     this.sarePendingOrder,
   });
+
+  /// Returns the selected card slot index (`0..15`) represented by the chip.
+  int get activeAccountSlot {
+    if (virtualCards.isEmpty || activeCardId.isEmpty) return 0;
+    final idx = virtualCards.indexWhere((c) => c.id == activeCardId);
+    return idx >= 0 ? idx.clamp(0, 15) : 0;
+  }
+
+  String get displayHandle =>
+      AccountRecord.deriveHandle(name, email, explicitHandle: handle);
+
+  String get initials {
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.length >= 2) {
+      return '${parts.first[0]}${parts[1][0]}'.toUpperCase();
+    }
+    if (parts.length == 1 && parts.first.isNotEmpty) {
+      return parts.first.length >= 2
+          ? parts.first.substring(0, 2).toUpperCase()
+          : parts.first[0].toUpperCase();
+    }
+    final cleanEmail = email.trim();
+    if (cleanEmail.isNotEmpty) {
+      return cleanEmail[0].toUpperCase();
+    }
+    return 'TP';
+  }
 
   CardData? get activeCard {
     if (virtualCards.isEmpty) return null;
@@ -250,6 +316,13 @@ class UserState {
     int? pinRetriesLeft,
     String? cardLifecycleState,
     String? jcopCardUid,
+    String? handle,
+    bool? cardRevoked,
+    int? lastCardWalletSeq,
+    double? Function()? cardSyncedBalance,
+    int? cardActiveUntilEpoch,
+    bool? singleTapAutoLock,
+    List<EscrowedVoucher>? escrowedVouchers,
     SarEPendingOrder? Function()? sarePendingOrder,
   }) {
     return UserState(
@@ -265,6 +338,15 @@ class UserState {
       pinRetriesLeft: pinRetriesLeft ?? this.pinRetriesLeft,
       cardLifecycleState: cardLifecycleState ?? this.cardLifecycleState,
       jcopCardUid: jcopCardUid ?? this.jcopCardUid,
+      handle: handle ?? this.handle,
+      cardRevoked: cardRevoked ?? this.cardRevoked,
+      lastCardWalletSeq: lastCardWalletSeq ?? this.lastCardWalletSeq,
+      cardSyncedBalance: cardSyncedBalance != null
+          ? cardSyncedBalance()
+          : this.cardSyncedBalance,
+      cardActiveUntilEpoch: cardActiveUntilEpoch ?? this.cardActiveUntilEpoch,
+      singleTapAutoLock: singleTapAutoLock ?? this.singleTapAutoLock,
+      escrowedVouchers: escrowedVouchers ?? this.escrowedVouchers,
       sarePendingOrder: sarePendingOrder != null
           ? sarePendingOrder()
           : this.sarePendingOrder,
@@ -306,6 +388,19 @@ class UserNotifier extends StateNotifier<UserState> {
     final cfg = await AccountBackendService.getConfig();
     final syncedCards =
         AccountBackendService.sanitizeAndSyncCards(account, cfg);
+    final revokeLookup = account.jcopCardUid.isNotEmpty
+        ? account.jcopCardUid
+        : account.cardId;
+    final prefsRevoked = revokeLookup.isNotEmpty
+        ? await CardRevocationService.isRevoked(revokeLookup)
+        : false;
+    final escrowed = await OfflineVoucherLedger.getActiveEscrowedVouchers(
+      ownerEmail: account.email,
+    );
+    final singleTapAutoLock = await OfflineVoucherLedger.getSingleTapAutoLock();
+    final snap = account.cardId.isNotEmpty
+        ? await OfflineVoucherLedger.getLastCardSnapshot(account.cardId)
+        : null;
 
     state = UserState(
       name: account.name,
@@ -322,6 +417,16 @@ class UserNotifier extends StateNotifier<UserState> {
       pinRetriesLeft: account.pinRetriesLeft,
       cardLifecycleState: account.cardLifecycleState,
       jcopCardUid: account.jcopCardUid,
+      handle: account.handle,
+      cardRevoked: account.cardRevoked || prefsRevoked,
+      lastCardWalletSeq: snap?.walletSeq ?? 0,
+      cardSyncedBalance: snap?.balance,
+      cardActiveUntilEpoch: armed
+          ? (snap?.activeUntilEpoch ??
+              ((DateTime.now().millisecondsSinceEpoch ~/ 1000) + 300))
+          : 0,
+      singleTapAutoLock: singleTapAutoLock,
+      escrowedVouchers: escrowed,
     );
   }
 
@@ -374,16 +479,16 @@ class UserNotifier extends StateNotifier<UserState> {
     return state.cardId.isNotEmpty && state.cardId == cardId;
   }
 
-  void topUp(double amount) {
+  void topUp(double amount, {String source = 'Cash In'}) {
     if (amount <= 0) return;
     _hasManualMutation = true;
     final newBalance = state.balance + amount;
     final newTx = TransactionData(
       id: 'tx-${DateTime.now().millisecondsSinceEpoch}',
-      name: 'Top Up',
+      name: source,
       amount: amount,
       icon: LucideIcons.arrowDownLeft,
-      color: const Color(0xFF10B981),
+      color: const Color(0xFF0D9488),
       time: 'Just now',
       type: 'receive',
     );
@@ -430,7 +535,11 @@ class UserNotifier extends StateNotifier<UserState> {
     _persistState();
   }
 
-  void receiveAmount(double amount, {String sender = 'Transfer'}) {
+  void receiveAmount(
+    double amount, {
+    String sender = 'Transfer',
+    String type = 'receive',
+  }) {
     if (amount <= 0) return;
     _hasManualMutation = true;
     final newBalance = state.balance + amount;
@@ -438,10 +547,10 @@ class UserNotifier extends StateNotifier<UserState> {
       id: 'tx-${DateTime.now().millisecondsSinceEpoch}',
       name: sender,
       amount: amount,
-      icon: LucideIcons.arrowDownLeft,
-      color: const Color(0xFF10B981),
+      icon: type == 'nfc' ? LucideIcons.wifi : LucideIcons.arrowDownLeft,
+      color: const Color(0xFF0D9488),
       time: 'Just now',
-      type: 'receive',
+      type: type,
     );
     state = state.copyWith(
       balance: newBalance,
@@ -454,6 +563,13 @@ class UserNotifier extends StateNotifier<UserState> {
     );
     _persistState();
   }
+
+  void receiveMoney(
+    double amount, {
+    String sender = 'NFC Card',
+    String type = 'nfc',
+  }) =>
+      receiveAmount(amount, sender: sender, type: type);
 
   void addVirtualCard(CardData card) {
     _hasManualMutation = true;
@@ -502,12 +618,255 @@ class UserNotifier extends StateNotifier<UserState> {
     _persistState();
   }
 
-  void armCard() {
-    state = state.copyWith(cardArmed: true, sessionTxnDone: false);
+  void armCard({
+    int? activeUntilEpoch,
+    double? syncedBalance,
+    int? walletSeq,
+  }) {
+    final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    state = state.copyWith(
+      cardArmed: true,
+      sessionTxnDone: false,
+      cardActiveUntilEpoch: activeUntilEpoch ?? (nowEpoch + 300),
+      cardSyncedBalance: () => syncedBalance ?? state.cardSyncedBalance,
+      lastCardWalletSeq: walletSeq ?? state.lastCardWalletSeq,
+    );
+  }
+
+  void disarmCard() {
+    state = state.copyWith(
+      cardArmed: false,
+      cardActiveUntilEpoch: 0,
+    );
   }
 
   void completeTransaction() {
-    state = state.copyWith(cardArmed: false, sessionTxnDone: true);
+    state = state.copyWith(
+      cardArmed: false,
+      sessionTxnDone: true,
+      cardActiveUntilEpoch: 0,
+    );
+  }
+
+  Future<void> setSingleTapAutoLock(bool enabled) async {
+    await OfflineVoucherLedger.setSingleTapAutoLock(enabled);
+    state = state.copyWith(singleTapAutoLock: enabled);
+  }
+
+  /// Escrows an outgoing offline card transfer loaded onto the sender's chip.
+  Future<void> recordOfflineTransferLoaded({
+    required EscrowedVoucher voucher,
+    required String recipientLabel,
+  }) async {
+    final amount = voucher.amount;
+    if (amount <= 0 || state.balance < amount) return;
+    _hasManualMutation = true;
+    final newBalance = state.balance - amount;
+    final newTx = TransactionData(
+      id: 'tx-${DateTime.now().millisecondsSinceEpoch}',
+      name: 'Card Transfer (${voucher.tptxId}) · $recipientLabel',
+      amount: -amount,
+      icon: LucideIcons.wifi,
+      color: const Color(0xFFF59E0B),
+      time: 'Loaded on Card',
+      type: 'send',
+    );
+    await OfflineVoucherLedger.saveEscrowedVoucher(voucher);
+    final filteredEscrow = state.escrowedVouchers
+        .where((v) => v.tptxId.toUpperCase() != voucher.tptxId.toUpperCase())
+        .toList();
+    state = state.copyWith(
+      balance: newBalance,
+      cardSyncedBalance: () => newBalance,
+      virtualCards: _syncCardsWithBalance(
+        state.virtualCards,
+        newBalance,
+        holderName: state.name,
+      ),
+      transactions: [newTx, ...state.transactions],
+      escrowedVouchers: [voucher, ...filteredEscrow],
+    );
+    await _persistState();
+  }
+
+  /// Credits the receiver immediately upon claiming a verified offline `TPTX`
+  /// voucher from the sender's card, and queues best-effort remote settlement.
+  Future<void> recordOfflineTransferClaimed({
+    required String tptxId,
+    required double amount,
+    required String senderHandle,
+    String? cardId,
+    String? cardUid,
+  }) async {
+    if (amount <= 0) return;
+    _hasManualMutation = true;
+    final cleanHandle =
+        senderHandle.startsWith('@') ? senderHandle : '@$senderHandle';
+    final newBalance = state.balance + amount;
+    final newTx = TransactionData(
+      id: 'tx-${DateTime.now().millisecondsSinceEpoch}',
+      name: 'From $cleanHandle · $tptxId',
+      amount: amount,
+      icon: LucideIcons.wifi,
+      color: const Color(0xFF0D9488),
+      time: 'Offline NFC',
+      type: 'nfc',
+    );
+    state = state.copyWith(
+      balance: newBalance,
+      virtualCards: _syncCardsWithBalance(
+        state.virtualCards,
+        newBalance,
+        holderName: state.name,
+      ),
+      transactions: [newTx, ...state.transactions],
+    );
+    await _persistState();
+
+    unawaited(AccountBackendService.settleOfflineVoucher(
+      tptxId: tptxId,
+      amount: amount,
+      senderHandle: cleanHandle,
+      receiverEmail: state.email,
+      cardId: cardId,
+      cardUid: cardUid,
+    ).then((ok) {
+      if (ok) OfflineVoucherLedger.markRedeemedSettled(tptxId);
+    }));
+  }
+
+  /// Restores escrowed funds when sender reclaims an unclaimed voucher off chip.
+  Future<void> recordOfflineTransferReclaimed({
+    required String tptxId,
+    required double amount,
+  }) async {
+    if (amount <= 0) return;
+    _hasManualMutation = true;
+    await OfflineVoucherLedger.updateEscrowStatus(tptxId, 'reclaimed');
+    final newBalance = state.balance + amount;
+    final newTx = TransactionData(
+      id: 'tx-${DateTime.now().millisecondsSinceEpoch}',
+      name: 'Reclaimed Card Voucher · $tptxId',
+      amount: amount,
+      icon: LucideIcons.arrowDownLeft,
+      color: const Color(0xFF0D9488),
+      time: 'Just now',
+      type: 'receive',
+    );
+    final remaining = state.escrowedVouchers
+        .where((v) => v.tptxId.toUpperCase() != tptxId.toUpperCase())
+        .toList();
+    state = state.copyWith(
+      balance: newBalance,
+      cardSyncedBalance: () => newBalance,
+      virtualCards: _syncCardsWithBalance(
+        state.virtualCards,
+        newBalance,
+        holderName: state.name,
+      ),
+      transactions: [newTx, ...state.transactions],
+      escrowedVouchers: remaining,
+    );
+    await _persistState();
+  }
+
+  /// Automatically deducts an offline POS card spend discovered via `walletSeq`
+  /// increment when tapping the JCOP4 card on the user's phone.
+  Future<void> reconcileOfflinePosSpend({
+    required int spentCentavos,
+    required int newWalletSeq,
+    required int remainingCardCentavos,
+    String? cardId,
+    String? cardUid,
+  }) async {
+    if (spentCentavos <= 0) return;
+    if (state.lastCardWalletSeq > 0 &&
+        newWalletSeq <= state.lastCardWalletSeq) {
+      return;
+    }
+    _hasManualMutation = true;
+    final spent = spentCentavos / 100.0;
+    final remaining = (state.balance - spent).clamp(0.0, double.infinity);
+    final newTx = TransactionData(
+      id: 'tx-${DateTime.now().millisecondsSinceEpoch}',
+      name: 'POS Card Spend (Synced from Card)',
+      amount: -spent,
+      icon: LucideIcons.wifi,
+      color: const Color(0xFFF87171),
+      time: 'POS Sync',
+      type: 'nfc',
+    );
+
+    final effectiveCardId =
+        (cardId != null && cardId.isNotEmpty) ? cardId : state.cardId;
+    final effectiveUid =
+        (cardUid != null && cardUid.isNotEmpty) ? cardUid : state.jcopCardUid;
+    final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+    if (effectiveCardId.isNotEmpty) {
+      await OfflineVoucherLedger.saveCardSnapshot(CardSyncSnapshot(
+        cardId: effectiveCardId,
+        cardUid: effectiveUid,
+        ownerEmail: state.email.toLowerCase(),
+        handle: state.displayHandle,
+        accountSlot: state.activeAccountSlot,
+        balanceCentavos: remainingCardCentavos,
+        spendLimitCentavos: 0,
+        activeUntilEpoch: 0,
+        walletSeq: newWalletSeq,
+        syncedAtEpoch: nowEpoch,
+      ));
+    }
+
+    state = state.copyWith(
+      balance: remaining,
+      lastCardWalletSeq: newWalletSeq,
+      cardSyncedBalance: () => remainingCardCentavos / 100.0,
+      virtualCards: _syncCardsWithBalance(
+        state.virtualCards,
+        remaining,
+        holderName: state.name,
+      ),
+      transactions: [newTx, ...state.transactions],
+    );
+    await _persistState();
+
+    unawaited(AccountBackendService.settlePosDebit(
+      cardId: effectiveCardId,
+      cardUid: effectiveUid,
+      walletSeq: newWalletSeq,
+      amount: spent,
+      handle: state.displayHandle,
+    ));
+  }
+
+  void setHandle(String newHandle) {
+    final cleaned = AccountRecord.deriveHandle(
+      state.name,
+      state.email,
+      explicitHandle: newHandle,
+    );
+    _hasManualMutation = true;
+    state = state.copyWith(handle: cleaned);
+    _persistState();
+  }
+
+  Future<void> setCardRevoked(bool revoked) async {
+    _hasManualMutation = true;
+    state = state.copyWith(
+      cardRevoked: revoked,
+      cardArmed: revoked ? false : state.cardArmed,
+    );
+    final revokeKey =
+        state.jcopCardUid.isNotEmpty ? state.jcopCardUid : state.cardId;
+    if (revokeKey.isNotEmpty) {
+      if (revoked) {
+        await CardRevocationService.revokeCard(revokeKey);
+      } else {
+        await CardRevocationService.unRevokeCard(revokeKey);
+      }
+    }
+    await _persistState();
   }
 
   /// Signs out of the active session while keeping 100% of the account's

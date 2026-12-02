@@ -1,0 +1,722 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+import 'package:sensors_plus/sensors_plus.dart';
+
+import '../utils/lucide_icons.dart';
+import 'tapatan_brand.dart';
+import 'tokens.dart';
+
+/// 3D studio camera angle & zoom for card-building stages.
+class CardCameraPose {
+  final double rotateX;
+  final double rotateY;
+  final double rotateZ;
+  final double scale;
+  final double dx;
+  final double dy;
+
+  const CardCameraPose({
+    required this.rotateX,
+    required this.rotateY,
+    this.rotateZ = 0,
+    this.scale = 1,
+    this.dx = 0,
+    this.dy = 0,
+  });
+}
+
+/// Centralized 3D Obsidian JCOP4 Hardware Card — matches `TapatCard3D.tsx`.
+class TapatCard3D extends StatefulWidget {
+  final String handle;
+  final int forgedPads;
+  final int litPads;
+  final bool chipError;
+  final bool nfcActive;
+  final bool armed;
+  final String? badge;
+  final String? cardNumber;
+  final String? holder;
+  final bool interactive;
+  final bool gyro;
+  final bool floating;
+  final CardCameraPose? cameraPose;
+  final bool compact;
+  final bool frozen;
+  final Offset? externalTilt;
+  final VoidCallback? onTap;
+
+  const TapatCard3D({
+    super.key,
+    this.handle = '@maria',
+    this.forgedPads = 6,
+    this.litPads = 0,
+    this.chipError = false,
+    this.nfcActive = false,
+    this.armed = false,
+    this.badge,
+    this.cardNumber,
+    this.holder,
+    this.interactive = true,
+    this.gyro = false,
+    this.floating = false,
+    this.cameraPose,
+    this.compact = false,
+    this.frozen = false,
+    this.externalTilt,
+    this.onTap,
+  });
+
+  @override
+  State<TapatCard3D> createState() => _TapatCard3DState();
+}
+
+class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin {
+  Offset _pointer = Offset.zero;
+  bool _pointerActive = false;
+  Offset _gyroTilt = Offset.zero;
+  StreamSubscription<AccelerometerEvent>? _accelSub;
+  DateTime _lastGyro = DateTime.fromMillisecondsSinceEpoch(0);
+
+  late final AnimationController _floatCtrl;
+  late final AnimationController _shakeCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _floatCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 4800),
+    );
+    _shakeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
+    if (widget.floating) {
+      _floatCtrl.repeat(reverse: true);
+    }
+    if (widget.gyro) {
+      _startGyro();
+    }
+  }
+
+  void _startGyro() {
+    runZonedGuarded(() {
+      _accelSub = accelerometerEventStream(
+        samplingPeriod: const Duration(milliseconds: 80),
+      ).listen((e) {
+        if (!mounted || !widget.gyro || _pointerActive) return;
+        final now = DateTime.now();
+        if (now.difference(_lastGyro).inMilliseconds < 65) return;
+        _lastGyro = now;
+        final gx = (e.x / 9.8).clamp(-1.0, 1.0);
+        final gy = ((e.y - 4.5) / 9.8).clamp(-1.0, 1.0);
+        final next = Offset(gx * 0.75, gy * 0.75);
+        if ((next - _gyroTilt).distance > 0.035) {
+          setState(() => _gyroTilt = next);
+        }
+      }, onError: (_) {}, cancelOnError: true);
+    }, (_, _) {});
+  }
+
+  @override
+  void didUpdateWidget(TapatCard3D oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.floating && !_floatCtrl.isAnimating) {
+      _floatCtrl.repeat(reverse: true);
+    } else if (!widget.floating && _floatCtrl.isAnimating) {
+      _floatCtrl.stop();
+    }
+    if (widget.chipError && !oldWidget.chipError) {
+      _shakeCtrl.forward(from: 0);
+    }
+    if (widget.gyro != oldWidget.gyro) {
+      if (widget.gyro) {
+        _startGyro();
+      } else {
+        final sub = _accelSub;
+        _accelSub = null;
+        if (sub != null) {
+          unawaited(sub.cancel().catchError((_) {}));
+        }
+        _gyroTilt = Offset.zero;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    final sub = _accelSub;
+    _accelSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel().catchError((_) {}));
+    }
+    _floatCtrl.dispose();
+    _shakeCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onPointerMove(Offset localPos, Size boxSize) {
+    if (!widget.interactive || boxSize.width <= 0 || boxSize.height <= 0) return;
+    final nx = ((localPos.dx / boxSize.width) - 0.5) * 2.0;
+    final ny = ((localPos.dy / boxSize.height) - 0.5) * 2.0;
+    setState(() {
+      _pointer = Offset(nx.clamp(-1.0, 1.0), ny.clamp(-1.0, 1.0));
+      _pointerActive = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = widget.compact ? 20.0 : 26.0;
+    final pad = widget.compact ? 16.0 : 20.0;
+    final activeWave = widget.nfcActive || widget.armed;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final boxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 288.0;
+        final boxH = boxW / 1.586;
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          onPanDown: widget.interactive
+              ? (d) => _onPointerMove(d.localPosition, Size(boxW, boxH))
+              : null,
+          onPanUpdate: widget.interactive
+              ? (d) => _onPointerMove(d.localPosition, Size(boxW, boxH))
+              : null,
+          onPanEnd: widget.interactive
+              ? (_) => setState(() {
+                    _pointer = Offset.zero;
+                    _pointerActive = false;
+                  })
+              : null,
+          onPanCancel: widget.interactive
+              ? () => setState(() {
+                    _pointer = Offset.zero;
+                    _pointerActive = false;
+                  })
+              : null,
+          child: AnimatedBuilder(
+            animation: Listenable.merge([_floatCtrl, _shakeCtrl]),
+            builder: (context, child) {
+              final pose = widget.cameraPose;
+              double tiltX = 0;
+              double tiltY = 0;
+              double rxDeg = widget.armed ? -4.0 : 0.0;
+              double ryDeg = 0.0;
+              double rzDeg = 0.0;
+              double sc = 1.0;
+              double dx = 0.0;
+              double dy = 0.0;
+
+              if (widget.externalTilt != null) {
+                tiltX = widget.externalTilt!.dx;
+                tiltY = widget.externalTilt!.dy;
+                rxDeg = -tiltY * 12.0;
+                ryDeg = tiltX * 15.0;
+              } else if (_pointerActive) {
+                tiltX = _pointer.dx;
+                tiltY = _pointer.dy;
+                rxDeg = -tiltY * 12.0;
+                ryDeg = tiltX * 15.0;
+              } else if (pose != null) {
+                rxDeg = pose.rotateX;
+                ryDeg = pose.rotateY;
+                rzDeg = pose.rotateZ;
+                sc = pose.scale;
+                dx = pose.dx;
+                dy = pose.dy;
+                tiltX = -pose.rotateY / 35.0;
+                tiltY = pose.rotateX / 35.0;
+              } else if (widget.gyro) {
+                tiltX = _gyroTilt.dx;
+                tiltY = _gyroTilt.dy;
+                rxDeg = -tiltY * 12.0;
+                ryDeg = tiltX * 15.0;
+              } else if (widget.floating) {
+                final v = Curves.easeInOut.transform(_floatCtrl.value);
+                ryDeg = -8.0 + 16.0 * v;
+                rxDeg = 4.0 - 8.0 * v;
+                tiltX = ryDeg / 18.0;
+                tiltY = -rxDeg / 18.0;
+              }
+
+              final shakeX = widget.chipError || _shakeCtrl.isAnimating
+                  ? math.sin(_shakeCtrl.value * math.pi * 6.0) * 7.0 * (1.0 - _shakeCtrl.value)
+                  : 0.0;
+
+              final m = Matrix4.identity()
+                ..setEntry(3, 2, 0.00095)
+                ..translateByDouble(dx + shakeX, dy, 0.0, 1.0)
+                ..scaleByDouble(sc, sc, 1.0, 1.0)
+                ..rotateX(rxDeg * math.pi / 180.0)
+                ..rotateY(ryDeg * math.pi / 180.0)
+                ..rotateZ(rzDeg * math.pi / 180.0);
+
+              final sheenX = (tiltX * 0.72).clamp(-0.9, 0.9);
+              final sheenY = (tiltY * 0.72).clamp(-0.9, 0.9);
+
+              return Transform(
+                alignment: Alignment.center,
+                transform: m,
+                child: AspectRatio(
+                  aspectRatio: 1.586,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(radius),
+                      gradient: const RadialGradient(
+                        center: Alignment(-0.7, -0.9),
+                        radius: 1.45,
+                        colors: [Color(0xFF1A273B), Color(0xFF0B111C), Color(0xFF05080E)],
+                        stops: [0.0, 0.48, 1.0],
+                      ),
+                      border: Border.all(
+                        color: widget.armed
+                            ? T.op(T.tealLight, .32)
+                            : T.white(.12),
+                        width: 1.0,
+                      ),
+                      boxShadow: widget.armed
+                          ? [
+                              BoxShadow(color: T.op(T.teal, .34), blurRadius: 42, spreadRadius: -12, offset: const Offset(0, 22)),
+                              const BoxShadow(color: Color.fromRGBO(7, 15, 28, .44), blurRadius: 22, spreadRadius: -8, offset: Offset(0, 12)),
+                            ]
+                          : const [
+                              BoxShadow(color: Color.fromRGBO(9, 20, 36, .42), blurRadius: 38, spreadRadius: -14, offset: Offset(0, 20)),
+                              BoxShadow(color: Color.fromRGBO(9, 20, 36, .26), blurRadius: 14, spreadRadius: -6, offset: Offset(0, 6)),
+                            ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(radius - 0.5),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Dynamic specular holographic sweep
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: RadialGradient(
+                                center: Alignment(sheenX, sheenY),
+                                radius: 1.05,
+                                colors: [
+                                  activeWave
+                                      ? T.op(T.tealMint, .22)
+                                      : const Color.fromRGBO(186, 230, 253, .14),
+                                  Colors.transparent,
+                                ],
+                              ),
+                            ),
+                          ),
+                          // Diagonal brushed anodized sheen
+                          const Opacity(
+                            opacity: 0.35,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment(-0.9, -0.7),
+                                  end: Alignment(0.9, 0.7),
+                                  colors: [
+                                    Colors.transparent,
+                                    Color.fromRGBO(255, 255, 255, .06),
+                                    Color.fromRGBO(56, 189, 248, .06),
+                                    Colors.transparent,
+                                  ],
+                                  stops: [0.2, 0.46, 0.52, 0.72],
+                                ),
+                              ),
+                            ),
+                          ),
+                          // Geometric NFC antenna watermark circles
+                          Positioned(
+                            right: widget.compact ? -20 : -32,
+                            bottom: widget.compact ? -28 : -40,
+                            child: Container(
+                              width: widget.compact ? 112 : 176,
+                              height: widget.compact ? 112 : 176,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(color: const Color.fromRGBO(125, 211, 252, .06)),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            right: widget.compact ? -4 : -8,
+                            bottom: widget.compact ? -12 : -16,
+                            child: Container(
+                              width: widget.compact ? 80 : 128,
+                              height: widget.compact ? 80 : 128,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(color: const Color.fromRGBO(94, 234, 212, .07)),
+                              ),
+                            ),
+                          ),
+                          // Curved glass top-bevel highlight
+                          const DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Color.fromRGBO(255, 255, 255, .10),
+                                  Color.fromRGBO(255, 255, 255, .025),
+                                  Colors.transparent,
+                                ],
+                                stops: [0.0, 0.12, 0.28],
+                              ),
+                            ),
+                          ),
+                          // Top 1px specular rim
+                          Positioned(
+                            left: 32,
+                            right: 32,
+                            top: 0,
+                            height: 1,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    Colors.transparent,
+                                    activeWave ? T.op(T.tealLight, .65) : T.white(.35),
+                                    Colors.transparent,
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+
+                          // Card Interior Content
+                          Padding(
+                            padding: EdgeInsets.all(pad),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                // Top Row: @handle + badge + NFC logo
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            widget.handle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: T.text(
+                                              widget.compact ? 14 : 17,
+                                              w: T.w700,
+                                              color: Colors.white,
+                                              ls: -0.34,
+                                              height: 1.05,
+                                            ),
+                                          ),
+                                          if (widget.badge != null) ...[
+                                            const SizedBox(height: 6),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                borderRadius: BorderRadius.circular(999),
+                                                color: widget.armed
+                                                    ? T.op(T.tealBright, .25)
+                                                    : T.white(.10),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  if (widget.armed) ...[
+                                                    Container(
+                                                      width: 6,
+                                                      height: 6,
+                                                      decoration: const BoxDecoration(
+                                                        shape: BoxShape.circle,
+                                                        color: T.tealMint,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                  ],
+                                                  Flexible(
+                                                    child: Text(
+                                                      widget.badge!,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: T.mono(
+                                                        8.5,
+                                                        w: T.w700,
+                                                        color: widget.armed ? T.tealLight : const Color(0xD9BAE6FD),
+                                                        ls: 0.7,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    TapatanLogo(
+                                      size: TapatanLogoSize.xs,
+                                      color: Colors.white,
+                                      withWaves: true,
+                                      wavesActive: activeWave,
+                                    ),
+                                  ],
+                                ),
+
+                                // Middle Row: 2x3 Interactive 6-Pad EMV Smart-Card Chip + Armed Telemetry
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    _SixPadEmvChip(
+                                      compact: widget.compact,
+                                      forgedPads: widget.forgedPads,
+                                      litPads: widget.litPads,
+                                      chipError: widget.chipError,
+                                    ),
+                                    if (widget.armed && !widget.compact)
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        children: [
+                                          Text(
+                                            'READY TO TAP',
+                                            style: T.mono(8.5, w: T.w700, color: T.tealLight, ls: 1.2),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'ISO 14443-4',
+                                            style: T.mono(9.5, color: T.white(.60)),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
+
+                                // Bottom Row: Optional PAN/holder or spacer
+                                if (widget.cardNumber != null || widget.holder != null)
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            if (widget.cardNumber != null)
+                                              Text(
+                                                widget.cardNumber!,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: T.mono(
+                                                  widget.compact ? 10.5 : 12,
+                                                  color: T.white(.75),
+                                                  ls: 1.5,
+                                                ),
+                                              ),
+                                            if (widget.holder != null) ...[
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                widget.holder!,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: T.text(9.5, w: T.w600, color: T.white(.50), ls: 0.8),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'JCOP4',
+                                        style: T.mono(8, w: T.w600, color: const Color(0xA67DD3FC), ls: 1.2),
+                                      ),
+                                    ],
+                                  )
+                                else
+                                  const SizedBox(height: 8),
+                              ],
+                            ),
+                          ),
+
+                          // Frozen Sky Frost Overlay
+                          if (widget.frozen)
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(radius),
+                              child: BackdropFilter(
+                                filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+                                child: Container(
+                                  decoration: const BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        Color(0x73FFFFFF),
+                                        Color(0x30BAE6FD),
+                                        Color(0x66FFFFFF),
+                                      ],
+                                    ),
+                                  ),
+                                  child: Center(
+                                    child: Container(
+                                      width: 48,
+                                      height: 48,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: T.white(.88),
+                                        boxShadow: T.pillShadow,
+                                      ),
+                                      child: const Icon(LucideIcons.lock, size: 20, color: T.skyDeep),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SixPadEmvChip extends StatelessWidget {
+  final bool compact;
+  final int forgedPads;
+  final int litPads;
+  final bool chipError;
+
+  const _SixPadEmvChip({
+    required this.compact,
+    required this.forgedPads,
+    required this.litPads,
+    required this.chipError,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final w = compact ? 50.0 : 62.0;
+    final h = compact ? 36.0 : 44.0;
+    final outerR = compact ? 7.0 : 8.0;
+    final cellW = (w - 8.0) / 3.0;
+    final cellH = (h - 6.0) / 2.0;
+
+    BorderRadius radiusFor(int idx) {
+      final cr = Radius.circular(compact ? 5.0 : 6.0);
+      return BorderRadius.only(
+        topLeft: idx == 0 ? cr : Radius.zero,
+        topRight: idx == 2 ? cr : Radius.zero,
+        bottomLeft: idx == 3 ? cr : Radius.zero,
+        bottomRight: idx == 5 ? cr : Radius.zero,
+      );
+    }
+
+    return Semantics(
+      label: 'Hardware chip: $forgedPads gold pads forged, $litPads active',
+      child: Container(
+        width: w,
+        height: h,
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E1A10),
+          borderRadius: BorderRadius.circular(outerR),
+          border: Border.all(
+            color: litPads > 0
+                ? T.op(T.tealMint, .45)
+                : forgedPads > 0
+                    ? T.white(.18)
+                    : T.op(T.skyLight, .25),
+            width: 0.6,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: litPads > 0 ? T.op(T.tealBright, .28) : T.blk(.35),
+              blurRadius: litPads > 0 ? 12 : 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (var row = 0; row < 2; row++)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  for (var col = 0; col < 3; col++)
+                    Builder(builder: (_) {
+                      final idx = row * 3 + col;
+                      final isForged = idx < forgedPads;
+                      final isLit = isForged && idx < litPads;
+                      final br = radiusFor(idx);
+                      return ClipRRect(
+                        borderRadius: br,
+                        child: SizedBox(
+                          width: cellW,
+                          height: cellH,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              const DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [Color(0xFF0D1522), Color(0xFF070B12)],
+                                  ),
+                                ),
+                              ),
+                              AnimatedOpacity(
+                                duration: const Duration(milliseconds: 220),
+                                opacity: isForged ? 1.0 : 0.0,
+                                child: const DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [Color(0xFFFDE68A), Color(0xFFD4A63A), Color(0xFFF5D77A)],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              AnimatedOpacity(
+                                duration: const Duration(milliseconds: 200),
+                                opacity: (chipError || isLit) ? 1.0 : 0.0,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: chipError ? T.red400 : null,
+                                    gradient: chipError
+                                        ? null
+                                        : const LinearGradient(
+                                            begin: Alignment.topLeft,
+                                            end: Alignment.bottomRight,
+                                            colors: [T.tealLight, T.tealBright, T.teal],
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

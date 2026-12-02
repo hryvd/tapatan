@@ -350,13 +350,13 @@ class _FaceLivenessScreenState extends State<FaceLivenessScreen>
   Color get _frameColor {
     switch (_step) {
       case _LivenessStep.detecting:
-        return T.teal;
+        return T.skyDeep;
       case _LivenessStep.blinkCheck:
         return T.amber500;
       case _LivenessStep.smileCheck:
-        return T.indigo500;
+        return T.teal;
       case _LivenessStep.done:
-        return T.emerald400;
+        return T.tealBright;
     }
   }
 
@@ -415,16 +415,11 @@ class _FaceLivenessScreenState extends State<FaceLivenessScreen>
                   ),
                   Positioned(
                     right: 0,
-                    child: PressScale(
+                    child: GlassIconBtn(
+                      icon: LucideIcons.x,
+                      size: 42,
+                      iconSize: 20,
                       onTap: () => Navigator.of(context).pop(null),
-                      child: const Glass(
-                        kind: GlassKind.strong,
-                        radius: 999,
-                        width: 42,
-                        height: 42,
-                        child: Icon(LucideIcons.x,
-                            color: Colors.white, size: 20),
-                      ),
                     ),
                   ),
                 ],
@@ -507,7 +502,7 @@ class _FaceLivenessScreenState extends State<FaceLivenessScreen>
                 width: filled ? 28 : 10,
                 height: 8,
                 decoration: BoxDecoration(
-                  color: filled ? _frameColor : T.white(.2),
+                  color: filled ? _frameColor : T.trackMuted,
                   borderRadius: BorderRadius.circular(4),
                 ),
               );
@@ -529,7 +524,7 @@ class _FaceLivenessScreenState extends State<FaceLivenessScreen>
                   height: 44,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: T.op(_frameColor, .18),
+                    color: T.op(_frameColor, .14),
                   ),
                   child: Icon(_stepIcon, color: _frameColor, size: 22),
                 ),
@@ -550,7 +545,7 @@ class _FaceLivenessScreenState extends State<FaceLivenessScreen>
                     const SizedBox(height: 2),
                     Text(
                       _subInstruction,
-                      style: T.text(11, color: T.white(.5)),
+                      style: T.text(11.5, color: T.inkMuted),
                     ),
                   ],
                 ),
@@ -567,7 +562,7 @@ class _FaceLivenessScreenState extends State<FaceLivenessScreen>
               height: 5,
               child: LinearProgressIndicator(
                 value: _progress,
-                backgroundColor: T.white(.1),
+                backgroundColor: T.trackBg,
                 valueColor: AlwaysStoppedAnimation<Color>(_frameColor),
               ),
             ),
@@ -588,7 +583,7 @@ class _FaceLivenessScreenState extends State<FaceLivenessScreen>
             const SizedBox(height: 16),
             Text(
               'Starting camera...',
-              style: T.text(14, color: T.white(.55)),
+              style: T.text(14, color: T.inkMuted),
             ),
           ],
         ),
@@ -604,11 +599,11 @@ class _FaceLivenessScreenState extends State<FaceLivenessScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(LucideIcons.cameraOff, color: T.red400, size: 48),
+            const Icon(LucideIcons.cameraOff, color: T.red500, size: 48),
             const SizedBox(height: 16),
             Text(
               _errorMessage ?? 'Camera unavailable',
-              style: T.text(14, color: T.white(.7)),
+              style: T.text(14, color: T.inkSub),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),

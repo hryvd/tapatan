@@ -7,6 +7,8 @@ import 'dart:typed_data';
 import 'package:nfc_manager/nfc_manager.dart';
 import 'package:nfc_manager/nfc_manager_android.dart';
 
+import 'card_wallet_protocol.dart';
+
 /// AID of the TapatMFAApplet installed on the JCOP4 J3R150 card:
 /// F0 74 61 70 61 74 61 6E 01 01
 const List<int> kTapatanAppletAid = <int>[
@@ -186,9 +188,11 @@ class PosNfcService {
   static DateTime? _lastSuccessTime;
 
   /// Starts a background listener while on the POS Scanner or Checkout screen.
-  /// Only authentic Tapat JCOP4 Smart Cards passing Turing Composition succeed.
+  /// Only authentic Tapat JCOP4 Smart Cards passing Turing Composition & `TCW2`
+  /// active wallet checks succeed.
   static Future<void> startPassiveCardListener({
     required void Function(Map<String, dynamic> cardResult) onCardDetected,
+    double? Function()? getCartTotal,
   }) async {
     if (!await isNfcAvailable()) return;
     bool tagHandled = false;
@@ -205,7 +209,11 @@ class PosNfcService {
             return;
           }
           tagHandled = true;
-          final Map<String, dynamic> res = await _processDiscoveredTag(tag);
+          final double? reqAmount = getCartTotal?.call();
+          final Map<String, dynamic> res = await _processDiscoveredTag(
+            tag,
+            requiredAmount: reqAmount,
+          );
           if (res['success'] == true && res['approved'] == true) {
             _lastSuccessTime = DateTime.now();
           }
@@ -218,12 +226,8 @@ class PosNfcService {
     } catch (_) {}
   }
 
-  /// Reads, verifies via Turing-Type Composition, and approves a Tapat JCOP4
-  /// Smart Card transaction. Non-Tapat NFC cards are strictly rejected.
-  ///
-  /// If [preVerifiedCardResult] is supplied (e.g., from [startPassiveCardListener]
-  /// that already verified the tapped card), it proceeds directly to the
-  /// acknowledgment & approval stages without requiring a second tap.
+  /// Reads, verifies via Turing-Type Composition, enforces `TCW2` active status
+  /// & balance, writes the debited balance back to EEPROM, and approves checkout.
   static Future<Map<String, dynamic>> readAndApproveCardTransaction({
     required double amount,
     void Function(String stage, String message, Map<String, dynamic>? details)?
@@ -234,9 +238,16 @@ class PosNfcService {
   }) async {
     Map<String, dynamic> cardRes;
 
-    if (preVerifiedCardResult != null &&
+    final double? preDebited =
+        (preVerifiedCardResult?['debitedAmount'] as num?)?.toDouble();
+    final bool canReusePreVerified = preVerifiedCardResult != null &&
         preVerifiedCardResult['success'] == true &&
-        preVerifiedCardResult['approved'] == true) {
+        preVerifiedCardResult['approved'] == true &&
+        preVerifiedCardResult['debitWritten'] == true &&
+        preDebited != null &&
+        (preDebited - amount).abs() < 0.005;
+
+    if (canReusePreVerified) {
       cardRes = preVerifiedCardResult;
     } else if (simulate) {
       onStatus?.call(
@@ -250,6 +261,8 @@ class PosNfcService {
         cardId: kDefaultCardId,
         amount: amount,
         simulated: true,
+        debitWritten: true,
+        debitedAmount: amount,
       );
     } else {
       final bool available = await isNfcAvailable();
@@ -266,7 +279,7 @@ class PosNfcService {
 
       onStatus?.call(
         'reading',
-        'Hold authentic Tapat JCOP4 Smart Card against phone back...',
+        'Hold active Tapat JCOP4 Card against phone back...',
         null,
       );
 
@@ -282,7 +295,10 @@ class PosNfcService {
           onDiscovered: (NfcTag tag) async {
             if (tagHandled || completer.isCompleted) return;
             tagHandled = true;
-            final Map<String, dynamic> res = await _processDiscoveredTag(tag);
+            final Map<String, dynamic> res = await _processDiscoveredTag(
+              tag,
+              requiredAmount: amount,
+            );
             if (res['success'] == true && res['approved'] == true) {
               _lastSuccessTime = DateTime.now();
             }
@@ -369,7 +385,10 @@ class PosNfcService {
     };
   }
 
-  static Future<Map<String, dynamic>> _processDiscoveredTag(NfcTag tag) async {
+  static Future<Map<String, dynamic>> _processDiscoveredTag(
+    NfcTag tag, {
+    double? requiredAmount,
+  }) async {
     String uid = 'UNKNOWN_UID';
     String cardId = '';
     String token = '';
@@ -572,27 +591,106 @@ class PosNfcService {
         };
       }
 
-      _extractCardFields(decodedText, (String id, String tok) {
-        cardId = id;
-        token = tok;
-      });
-
-      if (cardId.isEmpty) {
+      final PosCardWalletState? walletState =
+          PosCardWalletCodec.decodeAndVerifyPosState(decodedText, cardUid: uid);
+      if (walletState == null || walletState.cardId.isEmpty) {
         return <String, dynamic>{
           'success': false,
           'approved': false,
           'unauthorizedCard': true,
           'uid': uid,
           'error':
-              'Unprovisioned Tapat Card: No bound Tapat account ID found on card.',
+              'Unprovisioned Tapat Card: No valid TCW2 account wallet found on card.',
         };
       }
+
+      cardId = walletState.cardId;
+      final int debitCentavos =
+          (requiredAmount != null && requiredAmount > 0)
+              ? (requiredAmount * 100).round()
+              : 0;
+      final PosCheckoutValidation validation =
+          PosCardWalletCodec.validateForCheckout(
+        walletState,
+        amountCentavos: debitCentavos,
+      );
+      if (!validation.approved) {
+        return <String, dynamic>{
+          'success': false,
+          'approved': false,
+          'declined': true,
+          'declineCode': validation.code,
+          'error': validation.reason,
+          'uid': uid,
+          'cardId': cardId,
+          'handle': walletState.displayHandle,
+          'balance': walletState.balance,
+          'accountSlot': walletState.accountSlot,
+        };
+      }
+
+      int newSeq = walletState.walletSeq;
+      double remainingBalance = walletState.balance;
+      bool debitWritten = false;
+      int nextActiveUntil = walletState.activeUntilEpoch;
+
+      if (debitCentavos > 0) {
+        final String debitedEnvelope =
+            PosCardWalletCodec.buildDebitedEnvelope(
+          walletState,
+          cardUid: uid,
+          debitCentavos: debitCentavos,
+        );
+        final Uint8List txFrame = TuringCompositionCodec.encodeTuringFrame(
+          utf8.encode(debitedEnvelope),
+        );
+        final Uint8List storeResp = await isoDep.transceive(
+          Uint8List.fromList(<int>[
+            0x00,
+            0xE2,
+            0x01,
+            0x00,
+            txFrame.length,
+            ...txFrame,
+          ]),
+        );
+        if (!_isSw9000(storeResp)) {
+          return <String, dynamic>{
+            'success': false,
+            'approved': false,
+            'uid': uid,
+            'cardId': cardId,
+            'error':
+                'Hold Tapat JCOP4 card steady until balance update completes.',
+          };
+        }
+        newSeq = (walletState.walletSeq + 1) & 0xFFFF;
+        remainingBalance =
+            ((walletState.balanceCentavos - debitCentavos).clamp(0, 0x7FFFFFFF)) /
+                100.0;
+        debitWritten = true;
+        if (walletState.singleTapAutoLock) {
+          nextActiveUntil = 0;
+        }
+      }
+
+      token = 'TCW2_${cardId}_SEQ$newSeq';
 
       return _buildSecuredCardResult(
         uid: uid,
         cardId: cardId,
         token: token,
         cryptogram: cryptogramHex,
+        amount: requiredAmount,
+        handle: walletState.displayHandle,
+        previousBalance: walletState.balance,
+        remainingBalance: remainingBalance,
+        walletSeq: newSeq,
+        accountSlot: walletState.accountSlot,
+        singleTapAutoLock: walletState.singleTapAutoLock,
+        activeUntilEpoch: nextActiveUntil,
+        debitWritten: debitWritten,
+        debitedAmount: debitWritten ? requiredAmount : null,
       );
     } catch (e) {
       return <String, dynamic>{
@@ -611,25 +709,6 @@ class PosNfcService {
         resp[resp.length - 1] == 0x00;
   }
 
-  static void _extractCardFields(
-    String rawText,
-    void Function(String cardId, String token) onExtracted,
-  ) {
-    if (rawText.isEmpty) return;
-    try {
-      final Map<String, dynamic> decoded =
-          jsonDecode(rawText) as Map<String, dynamic>;
-      final String id =
-          (decoded['cardId'] ?? decoded['tapatan_id'] ?? '').toString().trim();
-      final String tok = (decoded['token'] ??
-              'JCOP4_TURING_${DateTime.now().millisecondsSinceEpoch}')
-          .toString();
-      if (id.isNotEmpty) {
-        onExtracted(id, tok);
-      }
-    } catch (_) {}
-  }
-
   static Map<String, dynamic> _buildSecuredCardResult({
     required String uid,
     required String cardId,
@@ -637,6 +716,15 @@ class PosNfcService {
     String? cryptogram,
     double? amount,
     bool simulated = false,
+    String? handle,
+    double? previousBalance,
+    double? remainingBalance,
+    int? walletSeq,
+    int? accountSlot,
+    bool singleTapAutoLock = false,
+    int? activeUntilEpoch,
+    bool debitWritten = false,
+    double? debitedAmount,
   }) {
     final String effectiveToken =
         (token != null && token.isNotEmpty)
@@ -654,6 +742,15 @@ class PosNfcService {
       'token': effectiveToken,
       'cryptogram': effectiveCrypto,
       if (amount != null) 'amount': amount,
+      if (handle != null) 'handle': handle,
+      if (previousBalance != null) 'previousBalance': previousBalance,
+      if (remainingBalance != null) 'remainingBalance': remainingBalance,
+      if (walletSeq != null) 'walletSeq': walletSeq,
+      if (accountSlot != null) 'accountSlot': accountSlot,
+      'singleTapAutoLock': singleTapAutoLock,
+      if (activeUntilEpoch != null) 'activeUntilEpoch': activeUntilEpoch,
+      'debitWritten': debitWritten,
+      if (debitedAmount != null) 'debitedAmount': debitedAmount,
       'simulated': simulated,
       'turingVerified': true,
     };

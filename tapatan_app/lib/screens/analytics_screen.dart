@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,8 +9,6 @@ import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import '../utils/lucide_icons.dart';
 
-// ── Analytics Screen (real account data only) ───────────────────────────────
-
 class AnalyticsScreen extends ConsumerStatefulWidget {
   const AnalyticsScreen({super.key});
 
@@ -16,452 +16,537 @@ class AnalyticsScreen extends ConsumerStatefulWidget {
   ConsumerState<AnalyticsScreen> createState() => _AnalyticsScreenState();
 }
 
-class _Tx {
-  final TransactionData t;
-  final DateTime at;
-  _Tx(this.t, this.at);
-}
-
 class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   String _timeframe = '7 Days';
-
   static const _timeframes = ['7 Days', '30 Days', 'Year'];
-  static const _months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-  ];
-  static const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-  // Transaction timestamp parsed from its id (tx-millis); unknown → now.
-  DateTime _timeOf(TransactionData t) {
-    final m = RegExp(r'(\d{12,})').firstMatch(t.id);
-    if (m != null) {
-      final ms = int.tryParse(m.group(1)!);
+  String _peso(double amount) {
+    final abs = amount.abs().toStringAsFixed(2);
+    final parts = abs.split('.');
+    final intPart = parts[0].replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (m) => ',',
+    );
+    return '${amount < 0 ? '-' : ''}₱$intPart.${parts[1]}';
+  }
+
+  DateTime _timeOf(TransactionData t, int index) {
+    final now = DateTime.now();
+    final match = RegExp(r'tx-(\d{10,})').firstMatch(t.id);
+    if (match != null) {
+      final ms = int.tryParse(match.group(1)!);
       if (ms != null) return DateTime.fromMillisecondsSinceEpoch(ms);
     }
-    return DateTime.now();
+    return now.subtract(Duration(minutes: index * 35));
   }
 
-  DateTime get _today {
-    final n = DateTime.now();
-    return DateTime(n.year, n.month, n.day);
+  DateTime _startDate(DateTime now) {
+    final day = DateTime(now.year, now.month, now.day);
+    if (_timeframe == '7 Days') return day.subtract(const Duration(days: 6));
+    if (_timeframe == '30 Days') return day.subtract(const Duration(days: 27));
+    return DateTime(now.year, now.month - 7, 1);
   }
 
-  DateTime get _start {
-    final d = _today;
-    switch (_timeframe) {
-      case '30 Days':
-        return d.subtract(const Duration(days: 27));
-      case 'Year':
-        return DateTime(d.year, d.month - 11, 1);
-      default:
-        return d.subtract(const Duration(days: 6));
+  int get _bucketCount => _timeframe == '7 Days' ? 7 : (_timeframe == '30 Days' ? 4 : 8);
+
+  int _bucketOf(DateTime ts, DateTime start) {
+    final day = DateTime(ts.year, ts.month, ts.day);
+    if (_timeframe == '7 Days') return day.difference(start).inDays;
+    if (_timeframe == '30 Days') return day.difference(start).inDays ~/ 7;
+    return (ts.year - start.year) * 12 + (ts.month - start.month);
+  }
+
+  String _bucketLabel(int i, DateTime start) {
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    if (_timeframe == '7 Days') {
+      final d = start.add(Duration(days: i));
+      return weekdays[(d.weekday - 1) % 7];
     }
+    if (_timeframe == '30 Days') return 'W${i + 1}';
+    final m = DateTime(start.year, start.month + i, 1);
+    return months[(m.month - 1) % 12];
   }
 
-  int get _buckets => _timeframe == '30 Days' ? 4 : (_timeframe == 'Year' ? 12 : 7);
-
-  int _bucketOf(DateTime at) {
-    final start = _start;
-    switch (_timeframe) {
-      case '30 Days':
-        return (at.difference(start).inDays ~/ 7).clamp(0, 3);
-      case 'Year':
-        return ((at.year - start.year) * 12 + at.month - start.month).clamp(0, 11);
-      default:
-        return DateTime(at.year, at.month, at.day).difference(start).inDays.clamp(0, 6);
+  String _categoryOf(TransactionData t) {
+    final n = t.name.toLowerCase();
+    if (n.contains('sari') || n.contains('sar-e') || n.contains('store')) {
+      return 'Food & Sar-E';
     }
-  }
-
-  String _label(int i) {
-    final start = _start;
-    switch (_timeframe) {
-      case '30 Days':
-        return 'W${i + 1}';
-      case 'Year':
-        return _months[(start.month - 1 + i) % 12];
-      default:
-        return _days[start.add(Duration(days: i)).weekday - 1];
-    }
+    if (t.type == 'nfc') return 'NFC Taps';
+    return 'Transfers';
   }
 
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(userProvider);
-    final start = _start;
-    final txs = user.transactions
-        .map((t) => _Tx(t, _timeOf(t)))
-        .where((x) => !x.at.isBefore(start))
-        .toList();
+    final now = DateTime.now();
+    final start = _startDate(now);
+    final n = _bucketCount;
 
-    final n = _buckets;
-    final spend = List<double>.filled(n, 0);
-    final income = List<double>.filled(n, 0);
-    double totalSpent = 0, totalIncome = 0;
-    final cats = <String, double>{};
-    for (final x in txs) {
-      final b = _bucketOf(x.at);
-      final a = x.t.amount;
-      if (a < 0) {
-        spend[b] += a.abs();
-        totalSpent += a.abs();
-        final key = _categoryOf(x.t);
-        cats[key] = (cats[key] ?? 0) + a.abs();
-      } else if (a > 0) {
-        income[b] += a;
-        totalIncome += a;
+    final incomeBuckets = List<double>.filled(n, 0);
+    final spendBuckets = List<double>.filled(n, 0);
+    final catMap = <String, double>{};
+
+    var totalSpent = 0.0;
+    var totalIncome = 0.0;
+
+    for (var i = 0; i < user.transactions.length; i++) {
+      final tx = user.transactions[i];
+      final ts = _timeOf(tx, i);
+      final idx = _bucketOf(ts, start);
+      if (idx < 0 || idx >= n) continue;
+
+      if (tx.amount >= 0) {
+        incomeBuckets[idx] += tx.amount;
+        totalIncome += tx.amount;
+      } else {
+        final v = tx.amount.abs();
+        spendBuckets[idx] += v;
+        totalSpent += v;
+        final cat = _categoryOf(tx);
+        catMap[cat] = (catMap[cat] ?? 0) + v;
       }
     }
 
-    final hasData = txs.isNotEmpty;
-    double maxVal = 0;
-    for (final v in [...spend, ...income]) {
-      if (v > maxVal) maxVal = v;
-    }
-    maxVal = maxVal <= 0 ? 1 : maxVal * 1.25;
+    final hasData = user.transactions.isNotEmpty &&
+        (totalIncome > 0 || totalSpent > 0);
+    final net = totalIncome - totalSpent;
 
-    final palette = [T.teal, T.emerald400, T.amber300, T.red400, T.white(.60)];
-    final entries = cats.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    final categories = <_CatData>[
-      for (var i = 0; i < entries.length; i++)
-        _CatData(
-          entries[i].key,
-          totalSpent > 0 ? (entries[i].value / totalSpent * 100).round() : 0,
-          palette[i % palette.length],
-          entries[i].value,
-        ),
+    var maxY = 0.0;
+    for (var i = 0; i < n; i++) {
+      maxY = math.max(maxY, math.max(incomeBuckets[i], spendBuckets[i]));
+    }
+    maxY = maxY <= 0 ? 100.0 : maxY * 1.2;
+
+    const bentoStyles = [
+      (bg: T.tealPale, fg: T.tealPressed, bar: T.teal),
+      (bg: T.skyPale, fg: T.skyText, bar: T.skyDeep),
+      (bg: T.cyanPale, fg: T.cyanText, bar: T.cyan500),
+      (bg: T.inputFill, fg: T.inkMid, bar: T.skyLight),
     ];
 
-    final short = _timeframe == '7 Days' ? '7D' : (_timeframe == '30 Days' ? '30D' : '1Y');
+    final sortedCats = catMap.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
 
     return SafeArea(
       bottom: false,
-      child: CustomScrollView(
+      child: ListView(
         physics: const BouncingScrollPhysics(),
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(T.screenPad, 12, T.screenPad, 8),
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, T.navBottomPad),
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Insights', style: T.text(24, w: T.w800)),
+                    Text(
+                      'Cashflow & Sar-E allocation',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: T.text(12, color: T.inkMuted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Glass(
+                kind: GlassKind.pill,
+                width: 40,
+                height: 40,
+                child: const Icon(LucideIcons.trendingUp,
+                    color: T.teal, size: 20),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // Timeframe Switcher (#E5EFF3 track with white active pill)
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: T.trackBg,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              children: _timeframes.map((tf) {
+                final sel = _timeframe == tf;
+                return Expanded(
+                  child: GestureDetector(
+                    onTap: () => setState(() => _timeframe = tf),
+                    child: Container(
+                      height: 36,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: sel ? Colors.white : Colors.transparent,
+                        borderRadius: BorderRadius.circular(12),
+                        boxShadow: sel ? T.pillShadow : null,
+                      ),
+                      child: Text(
+                        tf,
+                        style: T.text(
+                          12.5,
+                          w: T.w700,
+                          color: sel ? T.ink : T.inkMuted,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Net Summary Hero Card (100% real account data)
+          Glass(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Net Cashflow ($_timeframe)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: T.text(12, w: T.w600, color: T.inkMuted),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: net >= 0 ? T.tealPale : T.skyPale,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        '${net >= 0 ? '+' : ''}${_peso(net)}',
+                        style: T.text(
+                          11,
+                          w: T.w700,
+                          color: net >= 0 ? T.tealPressed : T.skyText,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _peso(totalIncome),
+                  style: T.text(28, w: T.w800).copyWith(letterSpacing: -0.8),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: T.op(T.tealPale, .65),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(LucideIcons.arrowDownLeft,
+                                    size: 14, color: T.tealPressed),
+                                const SizedBox(width: 4),
+                                Text('Income',
+                                    style: T.text(11,
+                                        w: T.w600, color: T.tealPressed)),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _peso(totalIncome),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: T.text(17, w: T.w800),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: T.op(T.skyPale, .7),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(LucideIcons.arrowUpRight,
+                                    size: 14, color: T.skyText),
+                                const SizedBox(width: 4),
+                                Text('Spent',
+                                    style: T.text(11,
+                                        w: T.w600, color: T.skyText)),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _peso(totalSpent),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: T.text(17, w: T.w800),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          if (!hasData)
+            Glass(
+              padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 20),
+              child: Column(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: const BoxDecoration(
+                      color: T.skyPale,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(LucideIcons.trendingUp,
+                        color: T.skyDeep, size: 22),
+                  ),
+                  const SizedBox(height: 12),
+                  Text('No activity yet', style: T.text(15.5, w: T.w800)),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Real transactions from Cash In, NFC payments, and Sar-E purchases will populate this chart automatically.',
+                    textAlign: TextAlign.center,
+                    style: T.text(12, color: T.inkSubtle, height: 1.4),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            // Income vs. Spend Paired Bar Chart
+            Glass(
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Analytics', style: T.h1),
-                  const SizedBox(height: 12),
-                  Glass(
-                    radius: 16,
-                    padding: const EdgeInsets.all(4),
-                    child: Row(
-                      children: _timeframes.map((tf) {
-                        final sel = _timeframe == tf;
-                        return Expanded(
-                          child: PressScale(
-                            onTap: () => setState(() => _timeframe = tf),
-                            child: Container(
-                              height: 36,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: sel ? T.teal : Colors.transparent,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                tf,
-                                style: T.text(12.5,
-                                    w: T.w600,
-                                    color: sel ? Colors.white : T.white(0.55)),
-                              ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Income vs. spend', style: T.text(14, w: T.w800)),
+                      Row(
+                        children: [
+                          _legendDot(T.tealBright, 'Income'),
+                          const SizedBox(width: 12),
+                          _legendDot(T.skyDeep, 'Spend'),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    height: 180,
+                    child: BarChart(
+                      BarChartData(
+                        maxY: maxY,
+                        gridData: FlGridData(
+                          show: true,
+                          drawVerticalLine: false,
+                          horizontalInterval: maxY / 3,
+                          getDrawingHorizontalLine: (_) =>
+                              const FlLine(color: T.divider, strokeWidth: 1),
+                        ),
+                        borderData: FlBorderData(show: false),
+                        titlesData: FlTitlesData(
+                          topTitles: const AxisTitles(
+                              sideTitles: SideTitles(showTitles: false)),
+                          leftTitles: const AxisTitles(
+                              sideTitles: SideTitles(showTitles: false)),
+                          rightTitles: const AxisTitles(
+                              sideTitles: SideTitles(showTitles: false)),
+                          bottomTitles: AxisTitles(
+                            sideTitles: SideTitles(
+                              showTitles: true,
+                              reservedSize: 24,
+                              getTitlesWidget: (v, _) {
+                                final i = v.toInt();
+                                if (i < 0 || i >= n) {
+                                  return const SizedBox.shrink();
+                                }
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    _bucketLabel(i, start),
+                                    style:
+                                        T.text(11, color: T.inkSubtle),
+                                  ),
+                                );
+                              },
                             ),
                           ),
-                        );
-                      }).toList(),
+                        ),
+                        barGroups: [
+                          for (var i = 0; i < n; i++)
+                            BarChartGroupData(
+                              x: i,
+                              barsSpace: 3,
+                              barRods: [
+                                BarChartRodData(
+                                  toY: incomeBuckets[i],
+                                  color: T.tealBright,
+                                  width: 10,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                BarChartRodData(
+                                  toY: spendBuckets[i],
+                                  color: T.skyDeep,
+                                  width: 10,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                              ],
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              T.screenPad,
-              8,
-              T.screenPad,
-              T.navBottomPad + MediaQuery.of(context).padding.bottom + 20,
-            ),
-            sliver: SliverList(
-              delegate: SliverChildListDelegate([
-                _card(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Available balance',
-                          style: T.caption.copyWith(color: T.white(0.55), fontSize: 12)),
-                      const SizedBox(height: 4),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text('₱${user.balance.toStringAsFixed(2)}',
-                            style: T.mono(24, w: T.w800, color: T.teal)),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (!hasData)
-                  _card(
-                    pad: 32,
-                    child: Column(
+
+            if (sortedCats.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Glass(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Category allocation', style: T.text(14, w: T.w800)),
+                    Text('Where your wallet balance goes',
+                        style: T.text(11.5, color: T.inkMuted)),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
                       children: [
-                        Icon(LucideIcons.arrowUpRight, size: 36, color: T.white(0.35)),
-                        const SizedBox(height: 12),
-                        Text('No activity yet', style: T.text(15, w: T.w700)),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Transactions will appear here after your first payment',
-                          textAlign: TextAlign.center,
-                          style: T.caption.copyWith(color: T.white(0.50)),
-                        ),
-                      ],
-                    ),
-                  )
-                else ...[
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: _stat(LucideIcons.arrowUpRight, T.red400, short,
-                              totalSpent, 'Spent'),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _stat(LucideIcons.arrowDownLeft, T.emerald300, short,
-                              totalIncome, 'Income'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  _card(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text('Income vs. spend', style: T.text(14, w: T.w700)),
-                            Row(children: [
-                              _dot(T.emerald400),
-                              const SizedBox(width: 4),
-                              Text('Income',
-                                  style: T.caption.copyWith(color: T.emerald300, fontSize: 10)),
-                              const SizedBox(width: 12),
-                              _dot(T.teal),
-                              const SizedBox(width: 4),
-                              Text('Spend',
-                                  style: T.caption.copyWith(color: T.teal, fontSize: 10)),
-                            ]),
-                          ],
-                        ),
-                        const SizedBox(height: 20),
-                        SizedBox(
-                          height: 180,
-                          child: LineChart(
-                            LineChartData(
-                              minY: 0,
-                              maxY: maxVal,
-                              gridData: FlGridData(
-                                show: true,
-                                drawVerticalLine: false,
-                                horizontalInterval: maxVal / 3,
-                                getDrawingHorizontalLine: (_) =>
-                                    FlLine(color: T.white(0.06), strokeWidth: 1),
+                        for (var i = 0; i < sortedCats.length; i++)
+                          Builder(builder: (context) {
+                            final st = bentoStyles[i % bentoStyles.length];
+                            final e = sortedCats[i];
+                            final pct = totalSpent > 0
+                                ? (e.value / totalSpent * 100).round()
+                                : 0;
+                            final wide = i.isEven;
+                            final avail =
+                                MediaQuery.of(context).size.width - 72 - 10;
+                            final boxW = sortedCats.length == 1
+                                ? avail + 10
+                                : (wide ? avail * 0.56 : avail * 0.44);
+                            return Container(
+                              width: math.max(110.0, boxW),
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: T.op(st.bg, .85),
+                                borderRadius: BorderRadius.circular(20),
                               ),
-                              borderData: FlBorderData(show: false),
-                              titlesData: FlTitlesData(
-                                leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                bottomTitles: AxisTitles(
-                                  sideTitles: SideTitles(
-                                    showTitles: true,
-                                    reservedSize: 24,
-                                    interval: 1,
-                                    getTitlesWidget: (val, meta) {
-                                      final i = val.toInt();
-                                      if (i < 0 || i >= n) return const SizedBox.shrink();
-                                      return Text(_label(i),
-                                          style: T.caption.copyWith(
-                                              color: T.white(0.50), fontSize: 11));
-                                    },
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(e.key, style: T.text(12, w: T.w700)),
+                                  Text(_peso(e.value),
+                                      style: T.text(10.5, color: T.inkMuted)),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    '$pct%',
+                                    style: T.text(24, w: T.w800, color: st.fg)
+                                        .copyWith(height: 1.0),
                                   ),
-                                ),
+                                ],
                               ),
-                              lineTouchData: LineTouchData(
-                                touchTooltipData: LineTouchTooltipData(
-                                  getTooltipColor: (_) => T.surfaceStrong,
-                                  getTooltipItems: (spots) => spots.map((s) {
-                                    final isInc = s.barIndex == 0;
-                                    return LineTooltipItem(
-                                      '${isInc ? "Income" : "Spend"}: ₱${s.y.toStringAsFixed(0)}',
-                                      TextStyle(
-                                        color: isInc ? T.emerald400 : T.teal,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    );
-                                  }).toList(),
-                                ),
-                              ),
-                              lineBarsData: [
-                                _line(income, T.emerald400),
-                                _line(spend, T.teal),
-                              ],
-                            ),
-                          ),
-                        ),
+                            );
+                          }),
                       ],
                     ),
-                  ),
-                  if (categories.isNotEmpty) ...[
                     const SizedBox(height: 14),
-                    _card(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Where it goes', style: T.text(14, w: T.w700)),
-                          const SizedBox(height: 16),
-                          Row(
+                    for (var i = 0; i < sortedCats.length; i++) ...[
+                      Builder(builder: (_) {
+                        final st = bentoStyles[i % bentoStyles.length];
+                        final e = sortedCats[i];
+                        final pct = totalSpent > 0
+                            ? (e.value / totalSpent * 100).round()
+                            : 0;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Column(
                             children: [
-                              SizedBox(
-                                width: 110,
-                                height: 110,
-                                child: PieChart(
-                                  PieChartData(
-                                    sectionsSpace: 3,
-                                    centerSpaceRadius: 32,
-                                    sections: categories
-                                        .map((c) => PieChartSectionData(
-                                              value: c.amount,
-                                              color: c.color,
-                                              radius: 18,
-                                              showTitle: false,
-                                            ))
-                                        .toList(),
-                                  ),
-                                ),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(e.key,
+                                      style: T.text(11.5,
+                                          w: T.w600, color: T.inkSub)),
+                                  Text('$pct%',
+                                      style: T.text(11.5,
+                                          w: T.w700, color: T.ink)),
+                                ],
                               ),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: Column(
-                                  children: categories.map((c) {
-                                    return Padding(
-                                      padding: const EdgeInsets.only(bottom: 10),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                            children: [
-                                              Text(c.name,
-                                                  style: T.caption.copyWith(color: T.white(0.75))),
-                                              Text('${c.pct}%',
-                                                  style: T.mono(11, w: T.w700, color: Colors.white)),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 4),
-                                          ClipRRect(
-                                            borderRadius: BorderRadius.circular(999),
-                                            child: LinearProgressIndicator(
-                                              value: (c.pct / 100).clamp(0.0, 1.0),
-                                              backgroundColor: T.white(0.10),
-                                              valueColor: AlwaysStoppedAnimation<Color>(c.color),
-                                              minHeight: 5,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                  }).toList(),
+                              const SizedBox(height: 5),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(99),
+                                child: LinearProgressIndicator(
+                                  value: (pct / 100.0).clamp(0.0, 1.0),
+                                  backgroundColor: T.trackBg,
+                                  valueColor:
+                                      AlwaysStoppedAnimation<Color>(st.bar),
+                                  minHeight: 6,
                                 ),
                               ),
                             ],
                           ),
-                        ],
-                      ),
-                    ),
+                        );
+                      }),
+                    ],
                   ],
-                ],
-              ]),
-            ),
-          ),
+                ),
+              ),
+            ],
+          ],
         ],
       ),
     );
   }
 
-  String _categoryOf(TransactionData t) {
-    final n = t.name.toLowerCase();
-    if (t.type == 'nfc') return 'Card taps';
-    if (n.contains('sari') || n.contains('sar-e') || n.contains('store')) {
-      return 'Store purchases';
-    }
-    return 'Transfers';
-  }
-
-  Widget _card({required Widget child, double pad = 18}) => Glass(
-        radius: 20,
-        padding: EdgeInsets.all(pad),
-        child: child,
+  Widget _legendDot(Color c, String label) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Text(label, style: T.text(11, w: T.w600, color: T.inkMuted)),
+        ],
       );
-
-  Widget _dot(Color c) => Container(
-        width: 7,
-        height: 7,
-        decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-      );
-
-  Widget _stat(IconData icon, Color color, String tag, double v, String label) =>
-      _card(
-        pad: 16,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Icon(icon, color: color, size: 18),
-                Text(tag, style: T.mono(10, color: T.white(0.40))),
-              ],
-            ),
-            const SizedBox(height: 8),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text('₱${v.toStringAsFixed(2)}',
-                  style: T.mono(18, w: T.w800, color: color)),
-            ),
-            const SizedBox(height: 2),
-            Text(label, style: T.caption.copyWith(color: T.white(0.50))),
-          ],
-        ),
-      );
-
-  LineChartBarData _line(List<double> pts, Color c) => LineChartBarData(
-        spots: [for (var i = 0; i < pts.length; i++) FlSpot(i.toDouble(), pts[i])],
-        isCurved: true,
-        curveSmoothness: 0.3,
-        preventCurveOverShooting: true,
-        color: c,
-        barWidth: 2.5,
-        isStrokeCapRound: true,
-        dotData: const FlDotData(show: false),
-      );
-}
-
-class _CatData {
-  final String name;
-  final int pct;
-  final Color color;
-  final double amount;
-  _CatData(this.name, this.pct, this.color, this.amount);
 }

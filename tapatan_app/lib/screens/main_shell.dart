@@ -5,11 +5,13 @@ import '../providers/user_provider.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import 'analytics_screen.dart';
+import 'auth_screen.dart';
 import 'home_screen.dart';
 import 'nfc_flow_screen.dart';
 import 'nfc_unlock_screen.dart';
 import 'profile_screen.dart';
 import 'sare_screen.dart';
+import 'security_info_screen.dart';
 import 'virtual_cards_screen.dart';
 
 class MainShell extends ConsumerStatefulWidget {
@@ -28,12 +30,68 @@ class _MainShellState extends ConsumerState<MainShell> {
   void _closeNfcOverlay() => setState(() => _showNfcOverlay = false);
   void _closeNfcUnlock() => setState(() => _showNfcUnlock = false);
 
+  void _lockSession() {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => const AuthScreen(showSplash: false),
+      ),
+    );
+  }
+
+  void _openSecurity() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const SecurityInfoScreen(),
+      ),
+    );
+  }
+
   void _handleArmCard() {
     setState(() => _showNfcUnlock = true);
   }
 
+  bool _unlockArmedViaWallet = false;
+
+  void _handleActivatedCard(
+    Map<String, dynamic> res, {
+    bool fromUnlock = false,
+  }) {
+    if (fromUnlock) {
+      _unlockArmedViaWallet = true;
+    }
+    final centavos = (res['syncedBalanceCentavos'] as num?)?.toInt();
+    ref.read(userProvider.notifier).armCard(
+      activeUntilEpoch: res['activeUntilEpoch'] as int?,
+      syncedBalance: centavos != null ? centavos / 100.0 : null,
+      walletSeq: res['walletSeq'] as int?,
+    );
+  }
+
+  void _handlePosSpendReconciled(Map<String, dynamic> res) {
+    final spent = (res['reconciledPosSpendCentavos'] as num?)?.toInt() ?? 0;
+    if (spent <= 0) return;
+    final newSeq = (res['walletSeq'] as num?)?.toInt() ?? 0;
+    final remaining = (res['syncedBalanceCentavos'] as num?)?.toInt() ?? 0;
+    ref.read(userProvider.notifier).reconcileOfflinePosSpend(
+      spentCentavos: spent,
+      newWalletSeq: newSeq,
+      remainingCardCentavos: remaining,
+      cardId: res['cardId'] as String?,
+      cardUid: res['uid'] as String?,
+    );
+    if (mounted) {
+      showToast(
+        context,
+        'Synced offline POS spend: -₱${(spent / 100.0).toStringAsFixed(2)}',
+      );
+    }
+  }
+
   void _handleCardUnlocked() {
-    ref.read(userProvider.notifier).armCard();
+    if (!_unlockArmedViaWallet) {
+      ref.read(userProvider.notifier).armCard();
+    }
+    _unlockArmedViaWallet = false;
     setState(() => _showNfcUnlock = false);
     if (mounted) {
       showToast(context, 'JCOP4 card armed for 5 minutes');
@@ -102,6 +160,8 @@ class _MainShellState extends ConsumerState<MainShell> {
             if (type == 'nfc') _openNfcOverlay();
           },
           onNavigateTab: _navigateToTabName,
+          onLockSession: _lockSession,
+          onOpenSecurity: _openSecurity,
         );
       case 1:
         return const VirtualCardsScreen();
@@ -117,8 +177,14 @@ class _MainShellState extends ConsumerState<MainShell> {
         return const AnalyticsScreen();
       case 4:
         return ProfileScreen(
-          onSignOut: () => Navigator.pushReplacementNamed(context, '/auth'),
+          onSignOut: () => Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(
+              builder: (_) => const AuthScreen(showSplash: false),
+            ),
+            (_) => false,
+          ),
           onNavigate: _navigateToTabName,
+          onOpenSecurity: _openSecurity,
         );
       default:
         return const SizedBox.shrink();
@@ -150,6 +216,14 @@ class _MainShellState extends ConsumerState<MainShell> {
                 child: NfcUnlockScreen(
                   userName: user.name,
                   cardId: user.cardId,
+                  userEmail: user.email,
+                  userHandle: user.displayHandle,
+                  userBalance: user.balance,
+                  accountSlot: user.activeAccountSlot,
+                  singleTapAutoLock: user.singleTapAutoLock,
+                  onActivatedCard: (res) =>
+                      _handleActivatedCard(res, fromUnlock: true),
+                  onPosSpendReconciled: _handlePosSpendReconciled,
                   onUnlocked: _handleCardUnlocked,
                   onBack: _closeNfcUnlock,
                 ),
@@ -161,6 +235,13 @@ class _MainShellState extends ConsumerState<MainShell> {
                   onTransactionComplete: _handleTransactionComplete,
                   cardId: user.cardId,
                   pendingOrder: user.sarePendingOrder,
+                  userEmail: user.email,
+                  userHandle: user.displayHandle,
+                  userBalance: user.balance,
+                  accountSlot: user.activeAccountSlot,
+                  singleTapAutoLock: user.singleTapAutoLock,
+                  onActivatedCard: _handleActivatedCard,
+                  onPosSpendReconciled: _handlePosSpendReconciled,
                 ),
               ),
           ],
