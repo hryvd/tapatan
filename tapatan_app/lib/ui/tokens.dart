@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 /// Design tokens matching `tapatan v2.0 design language` (`theme.css`, `fonts.css`, `ui.tsx`).
 class T {
@@ -163,17 +162,10 @@ class T {
         BoxShadow(color: c.withValues(alpha: .22), blurRadius: blur, spreadRadius: -4, offset: const Offset(0, 6)),
       ];
 
-  // ── Typography (Plus Jakarta Sans / JetBrains Mono / Etna) ──────────────────
-  static final String? _sansFamily = _resolveFontFamily(GoogleFonts.plusJakartaSans);
-  static final String? _monoFamily = _resolveFontFamily(GoogleFonts.jetBrainsMono);
-
-  static String? _resolveFontFamily(TextStyle Function() fn) {
-    try {
-      return fn().fontFamily;
-    } catch (_) {
-      return null;
-    }
-  }
+  // ── Typography (Bundled Plus Jakarta Sans / JetBrains Mono / Etna) ───────────
+  static const sansFamily = 'PlusJakartaSans';
+  static const monoFamily = 'JetBrainsMono';
+  static const brandFamily = 'Etna';
 
   static TextStyle text(
     double size, {
@@ -184,7 +176,8 @@ class T {
     List<Shadow>? shadows,
   }) =>
       TextStyle(
-        fontFamily: _sansFamily,
+        fontFamily: sansFamily,
+        fontFamilyFallback: const ['Roboto', 'SF Pro Display', 'Helvetica Neue', 'sans-serif'],
         fontSize: size,
         fontWeight: w,
         color: color ?? ink,
@@ -201,7 +194,8 @@ class T {
     double ls = 0,
   }) =>
       TextStyle(
-        fontFamily: _monoFamily,
+        fontFamily: monoFamily,
+        fontFamilyFallback: const ['monospace'],
         fontSize: size,
         fontWeight: w,
         color: color ?? ink,
@@ -210,8 +204,8 @@ class T {
       );
 
   static TextStyle brand(double size, {Color color = ink}) => TextStyle(
-        fontFamily: 'Etna',
-        fontFamilyFallback: _sansFamily != null ? [_sansFamily!] : null,
+        fontFamily: brandFamily,
+        fontFamilyFallback: const [sansFamily, 'sans-serif'],
         fontSize: size,
         fontWeight: w800,
         color: color,

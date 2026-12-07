@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 import '../utils/lucide_icons.dart';
+import 'motion.dart';
 import 'tapatan_brand.dart';
 import 'tokens.dart';
 
@@ -18,6 +19,8 @@ class CardCameraPose {
   final double dx;
   final double dy;
 
+  static const zero = CardCameraPose(rotateX: 0, rotateY: 0);
+
   const CardCameraPose({
     required this.rotateX,
     required this.rotateY,
@@ -26,6 +29,29 @@ class CardCameraPose {
     this.dx = 0,
     this.dy = 0,
   });
+
+  static CardCameraPose lerp(CardCameraPose a, CardCameraPose b, double t) =>
+      CardCameraPose(
+        rotateX: lerpDouble(a.rotateX, b.rotateX, t) ?? b.rotateX,
+        rotateY: lerpDouble(a.rotateY, b.rotateY, t) ?? b.rotateY,
+        rotateZ: lerpDouble(a.rotateZ, b.rotateZ, t) ?? b.rotateZ,
+        scale: lerpDouble(a.scale, b.scale, t) ?? b.scale,
+        dx: lerpDouble(a.dx, b.dx, t) ?? b.dx,
+        dy: lerpDouble(a.dy, b.dy, t) ?? b.dy,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is CardCameraPose &&
+      other.rotateX == rotateX &&
+      other.rotateY == rotateY &&
+      other.rotateZ == rotateZ &&
+      other.scale == scale &&
+      other.dx == dx &&
+      other.dy == dy;
+
+  @override
+  int get hashCode => Object.hash(rotateX, rotateY, rotateZ, scale, dx, dy);
 }
 
 /// Centralized 3D Obsidian JCOP4 Hardware Card — matches `TapatCard3D.tsx`.
@@ -46,6 +72,7 @@ class TapatCard3D extends StatefulWidget {
   final bool compact;
   final bool frozen;
   final Offset? externalTilt;
+  final String? heroTag;
   final VoidCallback? onTap;
 
   const TapatCard3D({
@@ -66,6 +93,7 @@ class TapatCard3D extends StatefulWidget {
     this.compact = false,
     this.frozen = false,
     this.externalTilt,
+    this.heroTag,
     this.onTap,
   });
 
@@ -75,6 +103,7 @@ class TapatCard3D extends StatefulWidget {
 
 class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin {
   Offset _pointer = Offset.zero;
+  Offset _releasePointer = Offset.zero;
   bool _pointerActive = false;
   Offset _gyroTilt = Offset.zero;
   StreamSubscription<AccelerometerEvent>? _accelSub;
@@ -82,6 +111,12 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
 
   late final AnimationController _floatCtrl;
   late final AnimationController _shakeCtrl;
+  late final AnimationController _poseCtrl;
+  late final AnimationController _armedCtrl;
+  late final AnimationController _pointerReturnCtrl;
+
+  late CardCameraPose _fromPose;
+  late CardCameraPose _toPose;
 
   @override
   void initState() {
@@ -94,12 +129,34 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
       vsync: this,
       duration: const Duration(milliseconds: 420),
     );
+    _poseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 460),
+      value: 1.0,
+    );
+    _armedCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 360),
+      value: widget.armed ? 1.0 : 0.0,
+    );
+    _pointerReturnCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+      value: 1.0,
+    );
+    _fromPose = widget.cameraPose ?? CardCameraPose.zero;
+    _toPose = widget.cameraPose ?? CardCameraPose.zero;
     if (widget.floating) {
       _floatCtrl.repeat(reverse: true);
     }
     if (widget.gyro) {
       _startGyro();
     }
+  }
+
+  CardCameraPose _currentPose() {
+    final t = Curves.easeOutCubic.transform(_poseCtrl.value);
+    return CardCameraPose.lerp(_fromPose, _toPose, t);
   }
 
   void _startGyro() {
@@ -113,8 +170,9 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
         _lastGyro = now;
         final gx = (e.x / 9.8).clamp(-1.0, 1.0);
         final gy = ((e.y - 4.5) / 9.8).clamp(-1.0, 1.0);
-        final next = Offset(gx * 0.75, gy * 0.75);
-        if ((next - _gyroTilt).distance > 0.035) {
+        final raw = Offset(gx * 0.75, gy * 0.75);
+        final next = Offset.lerp(_gyroTilt, raw, 0.28)!;
+        if ((next - _gyroTilt).distance > 0.015) {
           setState(() => _gyroTilt = next);
         }
       }, onError: (_) {}, cancelOnError: true);
@@ -131,6 +189,19 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
     }
     if (widget.chipError && !oldWidget.chipError) {
       _shakeCtrl.forward(from: 0);
+    }
+    final nextPose = widget.cameraPose ?? CardCameraPose.zero;
+    if (nextPose != _toPose) {
+      _fromPose = _currentPose();
+      _toPose = nextPose;
+      _poseCtrl.forward(from: 0);
+    }
+    if (widget.armed != oldWidget.armed) {
+      if (widget.armed) {
+        _armedCtrl.forward();
+      } else {
+        _armedCtrl.reverse();
+      }
     }
     if (widget.gyro != oldWidget.gyro) {
       if (widget.gyro) {
@@ -155,17 +226,31 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
     }
     _floatCtrl.dispose();
     _shakeCtrl.dispose();
+    _poseCtrl.dispose();
+    _armedCtrl.dispose();
+    _pointerReturnCtrl.dispose();
     super.dispose();
   }
 
   void _onPointerMove(Offset localPos, Size boxSize) {
     if (!widget.interactive || boxSize.width <= 0 || boxSize.height <= 0) return;
+    _pointerReturnCtrl.stop();
     final nx = ((localPos.dx / boxSize.width) - 0.5) * 2.0;
     final ny = ((localPos.dy / boxSize.height) - 0.5) * 2.0;
     setState(() {
       _pointer = Offset(nx.clamp(-1.0, 1.0), ny.clamp(-1.0, 1.0));
       _pointerActive = true;
     });
+  }
+
+  void _onPointerRelease() {
+    if (!_pointerActive && _pointer == Offset.zero) return;
+    setState(() {
+      _releasePointer = _pointer;
+      _pointer = Offset.zero;
+      _pointerActive = false;
+    });
+    _pointerReturnCtrl.forward(from: 0);
   }
 
   @override
@@ -188,25 +273,32 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
           onPanUpdate: widget.interactive
               ? (d) => _onPointerMove(d.localPosition, Size(boxW, boxH))
               : null,
-          onPanEnd: widget.interactive
-              ? (_) => setState(() {
-                    _pointer = Offset.zero;
-                    _pointerActive = false;
-                  })
-              : null,
-          onPanCancel: widget.interactive
-              ? () => setState(() {
-                    _pointer = Offset.zero;
-                    _pointerActive = false;
-                  })
-              : null,
+          onPanEnd: widget.interactive ? (_) => _onPointerRelease() : null,
+          onPanCancel: widget.interactive ? _onPointerRelease : null,
           child: AnimatedBuilder(
-            animation: Listenable.merge([_floatCtrl, _shakeCtrl]),
-            builder: (context, child) {
-              final pose = widget.cameraPose;
+            animation: Listenable.merge([
+              _floatCtrl,
+              _shakeCtrl,
+              _poseCtrl,
+              _armedCtrl,
+              _pointerReturnCtrl,
+            ]),
+            builder: (context, _) {
+              final hasCustomPose = widget.cameraPose != null || _poseCtrl.isAnimating;
+              final pose = _currentPose();
+              final armedT = Curves.easeOutCubic.transform(_armedCtrl.value);
+              final returning = _pointerReturnCtrl.isAnimating && !_pointerActive;
+              final springPointer = returning
+                  ? Offset.lerp(
+                      _releasePointer,
+                      Offset.zero,
+                      Curves.easeOutBack.transform(_pointerReturnCtrl.value),
+                    )!
+                  : Offset.zero;
+
               double tiltX = 0;
               double tiltY = 0;
-              double rxDeg = widget.armed ? -4.0 : 0.0;
+              double rxDeg = -4.0 * armedT;
               double ryDeg = 0.0;
               double rzDeg = 0.0;
               double sc = 1.0;
@@ -218,12 +310,13 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
                 tiltY = widget.externalTilt!.dy;
                 rxDeg = -tiltY * 12.0;
                 ryDeg = tiltX * 15.0;
-              } else if (_pointerActive) {
-                tiltX = _pointer.dx;
-                tiltY = _pointer.dy;
+              } else if (_pointerActive || returning) {
+                final p = _pointerActive ? _pointer : springPointer;
+                tiltX = p.dx;
+                tiltY = p.dy;
                 rxDeg = -tiltY * 12.0;
                 ryDeg = tiltX * 15.0;
-              } else if (pose != null) {
+              } else if (hasCustomPose) {
                 rxDeg = pose.rotateX;
                 ryDeg = pose.rotateY;
                 rzDeg = pose.rotateZ;
@@ -260,41 +353,50 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
               final sheenX = (tiltX * 0.72).clamp(-0.9, 0.9);
               final sheenY = (tiltY * 0.72).clamp(-0.9, 0.9);
 
-              return Transform(
-                alignment: Alignment.center,
-                transform: m,
-                child: AspectRatio(
-                  aspectRatio: 1.586,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(radius),
-                      gradient: const RadialGradient(
-                        center: Alignment(-0.7, -0.9),
-                        radius: 1.45,
-                        colors: [Color(0xFF1A273B), Color(0xFF0B111C), Color(0xFF05080E)],
-                        stops: [0.0, 0.48, 1.0],
-                      ),
-                      border: Border.all(
-                        color: widget.armed
-                            ? T.op(T.tealLight, .32)
-                            : T.white(.12),
-                        width: 1.0,
-                      ),
-                      boxShadow: widget.armed
-                          ? [
-                              BoxShadow(color: T.op(T.teal, .34), blurRadius: 42, spreadRadius: -12, offset: const Offset(0, 22)),
-                              const BoxShadow(color: Color.fromRGBO(7, 15, 28, .44), blurRadius: 22, spreadRadius: -8, offset: Offset(0, 12)),
-                            ]
-                          : const [
-                              BoxShadow(color: Color.fromRGBO(9, 20, 36, .42), blurRadius: 38, spreadRadius: -14, offset: Offset(0, 20)),
-                              BoxShadow(color: Color.fromRGBO(9, 20, 36, .26), blurRadius: 14, spreadRadius: -6, offset: Offset(0, 6)),
-                            ],
+              final borderCol = Color.lerp(T.white(.12), T.op(T.tealLight, .34), armedT)!;
+
+              Widget cardSurface = AspectRatio(
+                aspectRatio: 1.586,
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(radius),
+                    gradient: const RadialGradient(
+                      center: Alignment(-0.7, -0.9),
+                      radius: 1.45,
+                      colors: [Color(0xFF1A273B), Color(0xFF0B111C), Color(0xFF05080E)],
+                      stops: [0.0, 0.48, 1.0],
                     ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(radius - 0.5),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
+                    border: Border.all(
+                      color: borderCol,
+                      width: 1.0,
+                    ),
+                    boxShadow: [
+                      if (armedT > 0.02)
+                        BoxShadow(
+                          color: T.op(T.teal, 0.34 * armedT),
+                          blurRadius: 42,
+                          spreadRadius: -12,
+                          offset: const Offset(0, 22),
+                        ),
+                      const BoxShadow(
+                        color: Color.fromRGBO(9, 20, 36, .42),
+                        blurRadius: 38,
+                        spreadRadius: -14,
+                        offset: Offset(0, 20),
+                      ),
+                      const BoxShadow(
+                        color: Color.fromRGBO(9, 20, 36, .26),
+                        blurRadius: 14,
+                        spreadRadius: -6,
+                        offset: Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(radius - 0.5),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
                           // Dynamic specular holographic sweep
                           DecoratedBox(
                             decoration: BoxDecoration(
@@ -582,7 +684,20 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
                       ),
                     ),
                   ),
-                ),
+                );
+
+              if (widget.heroTag != null) {
+                cardSurface = Hero(
+                  tag: widget.heroTag!,
+                  flightShuttleBuilder: buildCardHeroFlightShuttle,
+                  child: cardSurface,
+                );
+              }
+
+              return Transform(
+                alignment: Alignment.center,
+                transform: m,
+                child: cardSurface,
               );
             },
           ),

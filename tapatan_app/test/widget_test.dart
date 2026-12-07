@@ -14,6 +14,9 @@ import 'package:secure_nfc_pay/screens/nfc_flow_screen.dart';
 import 'package:secure_nfc_pay/screens/security_info_screen.dart';
 import 'package:secure_nfc_pay/services/account_backend_service.dart';
 import 'package:secure_nfc_pay/ui/card_face.dart' as ui_card;
+import 'package:secure_nfc_pay/ui/motion.dart';
+import 'package:secure_nfc_pay/ui/tapatan_brand.dart';
+import 'package:secure_nfc_pay/ui/tapat_card_3d.dart';
 import 'package:secure_nfc_pay/ui/tokens.dart';
 import 'package:secure_nfc_pay/ui/widgets.dart';
 
@@ -68,9 +71,11 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
+    final landingHeadline = find.text('Your card is your password.\nYour wallet is your card.');
+    expect(landingHeadline, findsOneWidget);
     expect(
-      find.text('Your card is your password.\nYour wallet is your card.'),
-      findsOneWidget,
+      tester.widget<Text>(landingHeadline).style?.fontFamily,
+      'PlusJakartaSans',
     );
 
     await tester.tap(find.text('Continue'));
@@ -542,6 +547,90 @@ void main() {
     expect(find.text('Enter 6-digit PIN'), findsOneWidget);
     expect(find.text('Confirm'), findsNothing);
     expect(tester.widget<PinDots>(find.byType(PinDots)).max, 6);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Bundled clean sans typography, live vault SplashIntro, Sign Up forge steps, and card Hero tag work smoothly', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await AccountBackendService.initialize();
+
+    expect(T.text(16).fontFamily, 'PlusJakartaSans');
+    expect(T.mono(12).fontFamily, 'JetBrainsMono');
+    expect(T.brand(24).fontFamily, 'Etna');
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // 1. Live vault-split SplashIntro sits above the live AuthScreen and completes cleanly
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: AuthScreen(showSplash: true)),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(SplashIntro), findsOneWidget);
+    expect(find.byType(AppBackground), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 2400));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(SplashIntro), findsNothing);
+
+    // 2. Remembered user opens directly to Quick Unlock with clean PlusJakartaSans & Hero card
+    expect(find.text('Welcome back, Elena'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text('Welcome back, Elena')).style?.fontFamily,
+      'PlusJakartaSans',
+    );
+    expect(
+      tester.widgetList<Hero>(find.byType(Hero)).any((h) => h.tag == kHeroCardTag),
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+
+    // 3. Navigate to 4-step Card Forge Sign Up & advance smoothly Step 1 -> 2 -> 3
+    await tester.tap(find.text('Create account'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('STEP 1 OF 4 · CARD IDENTITY'), findsOneWidget);
+    expect(find.text('Engrave your identity.'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text('Engrave your identity.')).style?.fontFamily,
+      'PlusJakartaSans',
+    );
+    expect(find.byType(TapatCard3D), findsOneWidget);
+
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'Rosa Santos');
+    await tester.enterText(fields.at(2), 'rosa.santos@tapat.ph');
+    await tester.pump();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -280));
+    await tester.pump();
+    await tester.tap(find.text('Next: Inspect Silicon X-Ray'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('STEP 2 OF 4 · SILICON X-RAY'), findsOneWidget);
+    expect(find.text('Provisioning Blueprint'), findsOneWidget);
+    await tester.tap(find.text('Next: Program 6-Digit PIN'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('STEP 3 OF 4 · 6-PIN GOLD CONTACTS'), findsOneWidget);
+    expect(find.text('Solder 6-Digit PIN'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 4. HomeScreen wallet pocket exposes shared kHeroCardTag Hero for card flight transitions
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: Scaffold(body: HomeScreen())),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    final homeHero = tester.widget<Hero>(find.byType(Hero).first);
+    expect(homeHero.tag, kHeroCardTag);
     expect(tester.takeException(), isNull);
   });
 }

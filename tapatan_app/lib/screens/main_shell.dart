@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/user_provider.dart';
+import '../ui/motion.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import 'analytics_screen.dart';
@@ -23,8 +24,17 @@ class MainShell extends ConsumerStatefulWidget {
 
 class _MainShellState extends ConsumerState<MainShell> {
   int _currentIndex = 0;
+  int _tabDir = 1;
   bool _showNfcOverlay = false;
   bool _showNfcUnlock = false;
+
+  void _selectTab(int nextIndex) {
+    if (nextIndex == _currentIndex) return;
+    setState(() {
+      _tabDir = nextIndex >= _currentIndex ? 1 : -1;
+      _currentIndex = nextIndex;
+    });
+  }
 
   void _openNfcOverlay() => setState(() => _showNfcOverlay = true);
   void _closeNfcOverlay() => setState(() => _showNfcOverlay = false);
@@ -32,7 +42,7 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   void _lockSession() {
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
+      CardFlightPageRoute(
         builder: (_) => const AuthScreen(showSplash: false),
       ),
     );
@@ -40,7 +50,7 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   void _openSecurity() {
     Navigator.of(context).push(
-      MaterialPageRoute(
+      SlideRevealPageRoute(
         builder: (_) => const SecurityInfoScreen(),
       ),
     );
@@ -134,19 +144,19 @@ class _MainShellState extends ConsumerState<MainShell> {
   void _navigateToTabName(String tab) {
     switch (tab) {
       case 'home':
-        setState(() => _currentIndex = 0);
+        _selectTab(0);
         break;
       case 'cards':
-        setState(() => _currentIndex = 1);
+        _selectTab(1);
         break;
       case 'sare':
-        setState(() => _currentIndex = 2);
+        _selectTab(2);
         break;
       case 'analytics':
-        setState(() => _currentIndex = 3);
+        _selectTab(3);
         break;
       case 'profile':
-        setState(() => _currentIndex = 4);
+        _selectTab(4);
         break;
     }
   }
@@ -167,8 +177,9 @@ class _MainShellState extends ConsumerState<MainShell> {
         return const VirtualCardsScreen();
       case 2:
         return SarEScreen(
-          onNavigateHome: () => setState(() => _currentIndex = 0),
+          onNavigateHome: () => _selectTab(0),
           onCheckoutWithCard: () => setState(() {
+            _tabDir = -1;
             _currentIndex = 0;
             _showNfcOverlay = true;
           }),
@@ -178,7 +189,7 @@ class _MainShellState extends ConsumerState<MainShell> {
       case 4:
         return ProfileScreen(
           onSignOut: () => Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(
+            CardFlightPageRoute(
               builder: (_) => const AuthScreen(showSplash: false),
             ),
             (_) => false,
@@ -194,6 +205,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(userProvider);
+    final homeHeroEnabled = _currentIndex == 0 && !_showNfcUnlock && !_showNfcOverlay;
 
     return Scaffold(
       backgroundColor: T.bg,
@@ -202,48 +214,103 @@ class _MainShellState extends ConsumerState<MainShell> {
           children: [
             SafeArea(
               bottom: false,
-              child: FadeSlideIn(
-                key: ValueKey('app$_currentIndex'),
-                child: _currentScreen(),
+              child: HeroMode(
+                enabled: homeHeroEnabled,
+                child: DirectionalSwitcher(
+                  duration: const Duration(milliseconds: 260),
+                  direction: _tabDir,
+                  slideOffset: 0.045,
+                  disableHeroOnExit: false,
+                  child: KeyedSubtree(
+                    key: ValueKey('app$_currentIndex'),
+                    child: _currentScreen(),
+                  ),
+                ),
               ),
             ),
             AppBottomNav.positioned(
               index: _currentIndex,
-              onTap: (i) => setState(() => _currentIndex = i),
+              onTap: _selectTab,
             ),
-            if (_showNfcUnlock)
-              Positioned.fill(
-                child: NfcUnlockScreen(
-                  userName: user.name,
-                  cardId: user.cardId,
-                  userEmail: user.email,
-                  userHandle: user.displayHandle,
-                  userBalance: user.balance,
-                  accountSlot: user.activeAccountSlot,
-                  singleTapAutoLock: user.singleTapAutoLock,
-                  onActivatedCard: (res) =>
-                      _handleActivatedCard(res, fromUnlock: true),
-                  onPosSpendReconciled: _handlePosSpendReconciled,
-                  onUnlocked: _handleCardUnlocked,
-                  onBack: _closeNfcUnlock,
+            Positioned.fill(
+              child: IgnorePointer(
+                ignoring: !_showNfcUnlock,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 280),
+                  reverseDuration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.05),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: child,
+                    ),
+                  ),
+                  child: _showNfcUnlock
+                      ? SizedBox.expand(
+                          key: const ValueKey('nfc-unlock-overlay'),
+                          child: NfcUnlockScreen(
+                            userName: user.name,
+                            cardId: user.cardId,
+                            userEmail: user.email,
+                            userHandle: user.displayHandle,
+                            userBalance: user.balance,
+                            accountSlot: user.activeAccountSlot,
+                            singleTapAutoLock: user.singleTapAutoLock,
+                            onActivatedCard: (res) =>
+                                _handleActivatedCard(res, fromUnlock: true),
+                            onPosSpendReconciled: _handlePosSpendReconciled,
+                            onUnlocked: _handleCardUnlocked,
+                            onBack: _closeNfcUnlock,
+                          ),
+                        )
+                      : const SizedBox.shrink(key: ValueKey('no-nfc-unlock')),
                 ),
               ),
-            if (_showNfcOverlay)
-              Positioned.fill(
-                child: NfcFlowScreen(
-                  onClose: _closeNfcOverlay,
-                  onTransactionComplete: _handleTransactionComplete,
-                  cardId: user.cardId,
-                  pendingOrder: user.sarePendingOrder,
-                  userEmail: user.email,
-                  userHandle: user.displayHandle,
-                  userBalance: user.balance,
-                  accountSlot: user.activeAccountSlot,
-                  singleTapAutoLock: user.singleTapAutoLock,
-                  onActivatedCard: _handleActivatedCard,
-                  onPosSpendReconciled: _handlePosSpendReconciled,
+            ),
+            Positioned.fill(
+              child: IgnorePointer(
+                ignoring: !_showNfcOverlay,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 280),
+                  reverseDuration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.05),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: child,
+                    ),
+                  ),
+                  child: _showNfcOverlay
+                      ? SizedBox.expand(
+                          key: const ValueKey('nfc-flow-overlay'),
+                          child: NfcFlowScreen(
+                            onClose: _closeNfcOverlay,
+                            onTransactionComplete: _handleTransactionComplete,
+                            cardId: user.cardId,
+                            pendingOrder: user.sarePendingOrder,
+                            userEmail: user.email,
+                            userHandle: user.displayHandle,
+                            userBalance: user.balance,
+                            accountSlot: user.activeAccountSlot,
+                            singleTapAutoLock: user.singleTapAutoLock,
+                            onActivatedCard: _handleActivatedCard,
+                            onPosSpendReconciled: _handlePosSpendReconciled,
+                          ),
+                        )
+                      : const SizedBox.shrink(key: ValueKey('no-nfc-flow')),
                 ),
               ),
+            ),
           ],
         ),
       ),

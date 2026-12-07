@@ -10,6 +10,7 @@ import '../services/card_wallet_protocol.dart';
 import '../services/nfc_service.dart';
 import '../services/offline_voucher_ledger.dart';
 import '../ui/card_face.dart' as ui_card;
+import '../ui/motion.dart';
 import '../ui/tapatan_brand.dart';
 import '../ui/tapat_card_3d.dart';
 import '../ui/tokens.dart';
@@ -97,7 +98,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       widget.onOpenSecurity!();
     } else {
       Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const SecurityInfoScreen()),
+        SlideRevealPageRoute(builder: (_) => const SecurityInfoScreen()),
       );
     }
   }
@@ -1689,7 +1690,7 @@ class _WalletPocketHero extends StatelessWidget {
           );
 
           return AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
+            duration: const Duration(milliseconds: 420),
             curve: Curves.easeOutCubic,
             height: stageH,
             child: Stack(
@@ -1724,7 +1725,7 @@ class _WalletPocketHero extends StatelessWidget {
                 // Peeking stacked gradient strips behind JCOP4 card
                 for (final strip in stackStrips)
                   AnimatedPositioned(
-                    duration: const Duration(milliseconds: 300),
+                    duration: const Duration(milliseconds: 400),
                     curve: Curves.easeOutCubic,
                     left: strip.$3,
                     right: strip.$3,
@@ -1751,12 +1752,13 @@ class _WalletPocketHero extends StatelessWidget {
 
                 // Sliding 3D Obsidian JCOP4 Card
                 AnimatedPositioned(
-                  duration: const Duration(milliseconds: 300),
+                  duration: const Duration(milliseconds: 440),
                   curve: Curves.easeOutBack,
                   left: 14,
                   right: 14,
                   bottom: cardBottom,
                   child: TapatCard3D(
+                    heroTag: kHeroCardTag,
                     handle: handle,
                     holder: holder,
                     cardNumber: cardNumber,

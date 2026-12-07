@@ -4,11 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import 'screens/auth_screen.dart';
 import 'screens/security_info_screen.dart';
 import 'screens/main_shell.dart';
+import 'ui/motion.dart';
 import 'ui/tokens.dart';
 
 Future<void> main() async {
@@ -20,7 +20,6 @@ Future<void> main() async {
     if (kDebugMode) debugPrint('Unhandled: $error\n$stack');
     return true;
   };
-  GoogleFonts.config.allowRuntimeFetching = false;
   await SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
@@ -48,6 +47,7 @@ class BantayApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.light,
+        fontFamily: T.sansFamily,
         scaffoldBackgroundColor: T.bg,
         canvasColor: T.bg,
         primaryColor: T.teal,
@@ -59,7 +59,8 @@ class BantayApp extends StatelessWidget {
           onPrimary: Colors.white,
           onSurface: T.ink,
         ),
-        textTheme: GoogleFonts.plusJakartaSansTextTheme(ThemeData.light().textTheme).apply(
+        textTheme: ThemeData.light().textTheme.apply(
+          fontFamily: T.sansFamily,
           bodyColor: T.ink,
           displayColor: T.ink,
         ),
@@ -82,10 +83,25 @@ class BantayApp extends StatelessWidget {
         useMaterial3: true,
       ),
       initialRoute: '/auth',
-      routes: {
-        '/auth': (context) => const AuthScreen(),
-        '/main': (context) => const MainShell(),
-        '/security': (context) => const SecurityInfoScreen(),
+      onGenerateRoute: (settings) {
+        switch (settings.name) {
+          case '/main':
+            return CardFlightPageRoute(
+              settings: settings,
+              builder: (_) => const MainShell(),
+            );
+          case '/security':
+            return SlideRevealPageRoute(
+              settings: settings,
+              builder: (_) => const SecurityInfoScreen(),
+            );
+          case '/auth':
+          default:
+            return CardFlightPageRoute(
+              settings: settings,
+              builder: (_) => const AuthScreen(),
+            );
+        }
       },
     );
   }
