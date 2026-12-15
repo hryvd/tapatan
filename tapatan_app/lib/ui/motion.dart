@@ -62,19 +62,19 @@ class CardFlightPageRoute<T> extends PageRouteBuilder<T> {
     required WidgetBuilder builder,
     super.settings,
   }) : super(
-          transitionDuration: const Duration(milliseconds: 520),
-          reverseTransitionDuration: const Duration(milliseconds: 420),
+          transitionDuration: const Duration(milliseconds: 560),
+          reverseTransitionDuration: const Duration(milliseconds: 440),
           pageBuilder: (context, _, _) => builder(context),
           transitionsBuilder: (_, animation, secondaryAnimation, child) {
             final enter = CurvedAnimation(
               parent: animation,
-              curve: Curves.easeOutCubic,
+              curve: const Cubic(0.22, 1.0, 0.36, 1.0),
               reverseCurve: Curves.easeInCubic,
             );
             final exitFade = Tween<double>(begin: 1.0, end: 0.92).animate(
               CurvedAnimation(
                 parent: secondaryAnimation,
-                curve: Curves.easeOutCubic,
+                curve: const Cubic(0.22, 1.0, 0.36, 1.0),
               ),
             );
             return FadeTransition(
@@ -106,13 +106,13 @@ class SlideRevealPageRoute<T> extends PageRouteBuilder<T> {
     required WidgetBuilder builder,
     super.settings,
   }) : super(
-          transitionDuration: const Duration(milliseconds: 320),
-          reverseTransitionDuration: const Duration(milliseconds: 260),
+          transitionDuration: const Duration(milliseconds: 380),
+          reverseTransitionDuration: const Duration(milliseconds: 280),
           pageBuilder: (context, _, _) => builder(context),
           transitionsBuilder: (_, animation, _, child) {
             final curved = CurvedAnimation(
               parent: animation,
-              curve: Curves.easeOutCubic,
+              curve: const Cubic(0.22, 1.0, 0.36, 1.0),
               reverseCurve: Curves.easeInCubic,
             );
             return FadeTransition(
@@ -125,7 +125,10 @@ class SlideRevealPageRoute<T> extends PageRouteBuilder<T> {
                   begin: const Offset(0.08, 0),
                   end: Offset.zero,
                 ).animate(curved),
-                child: child,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.975, end: 1.0).animate(curved),
+                  child: child,
+                ),
               ),
             );
           },
@@ -160,9 +163,9 @@ class DirectionalSwitcher extends StatelessWidget {
     return AnimatedSwitcher(
       duration: duration,
       reverseDuration: Duration(
-        milliseconds: math.max(140, (duration.inMilliseconds * 0.78).round()),
+        milliseconds: math.max(160, (duration.inMilliseconds * 0.80).round()),
       ),
-      switchInCurve: Curves.easeOutCubic,
+      switchInCurve: const Cubic(0.22, 1.0, 0.36, 1.0),
       switchOutCurve: Curves.easeInCubic,
       layoutBuilder: (currentChild, previousChildren) {
         return Stack(

@@ -437,6 +437,8 @@ void main() {
 
       final notifier = UserNotifier();
       await notifier.applyAuthenticatedAccount(reg.account!);
+      expect(notifier.state.balance, 0.0);
+      notifier.topUp(1000.0, source: 'Test top-up');
       final startBal = notifier.state.balance;
 
       // Load outgoing offline transfer escrow

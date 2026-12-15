@@ -258,7 +258,14 @@ class Btn extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
                 spacing: 8,
-                children: [Flexible(child: child)],
+                children: [
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: child,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -403,7 +410,14 @@ class _HoldButtonState extends State<HoldButton> with SingleTickerProviderStateM
                           mainAxisSize: MainAxisSize.min,
                           mainAxisAlignment: MainAxisAlignment.center,
                           spacing: 8,
-                          children: [Flexible(child: widget.child)],
+                          children: [
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: widget.child,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),

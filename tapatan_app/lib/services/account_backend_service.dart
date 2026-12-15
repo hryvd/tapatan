@@ -29,7 +29,7 @@ class AccountManagementConfig {
   const AccountManagementConfig({
     this.backendUrl = '',
     this.useRemoteBackend = false,
-    this.initialWalletBalance = 5000.0,
+    this.initialWalletBalance = 0.0,
     this.pinMinLength = 6,
     this.pinMaxLength = 6,
     this.maxPinRetries = 5,
@@ -87,7 +87,7 @@ class AccountManagementConfig {
       backendUrl: (json['backendUrl'] ?? '').toString().trim(),
       useRemoteBackend: json['useRemoteBackend'] == true,
       initialWalletBalance:
-          (json['initialWalletBalance'] as num?)?.toDouble() ?? 5000.0,
+          (json['initialWalletBalance'] as num?)?.toDouble() ?? 0.0,
       pinMinLength: (json['pinMinLength'] as num?)?.toInt() ?? 6,
       pinMaxLength: (json['pinMaxLength'] as num?)?.toInt() ?? 6,
       maxPinRetries: (json['maxPinRetries'] as num?)?.toInt() ?? 5,

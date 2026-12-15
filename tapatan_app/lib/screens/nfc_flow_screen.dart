@@ -8,8 +8,11 @@ import '../services/account_backend_service.dart';
 import '../services/card_revocation_service.dart';
 import '../services/jcop_apdu_service.dart';
 import '../services/nfc_service.dart';
+import '../ui/card_nfc_scanner.dart';
+import '../ui/tapat_card_3d.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
+import '../utils/error_messages.dart';
 import '../utils/lucide_icons.dart';
 
 enum FlowStep {
@@ -56,8 +59,7 @@ class NfcFlowScreen extends StatefulWidget {
   State<NfcFlowScreen> createState() => _NfcFlowScreenState();
 }
 
-class _NfcFlowScreenState extends State<NfcFlowScreen>
-    with TickerProviderStateMixin {
+class _NfcFlowScreenState extends State<NfcFlowScreen> {
   FlowStep _step = FlowStep.idle;
   String _amountStr = '';
   String _pinStr = '';
@@ -84,32 +86,16 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
   final TextEditingController _amountCtrl = TextEditingController();
   final TextEditingController _otpCtrl = TextEditingController();
 
-  late final AnimationController _ringCtrl;
-  late final AnimationController _shakeCtrl;
-  late final AnimationController _countdownCtrl;
-
   static const _apduLines = [
-    'SELECT 0xA4 · AID F07461706174616E0101',
-    'INTERNAL AUTH · Turing handshake',
-    'INTERNAL AUTHENTICATE 0x88',
-    'STORE DATA 0xE2 · payment token',
+    'Connecting to card',
+    'Verifying security handshake',
+    'Authorizing payment session',
+    'Sealing offline payment token',
   ];
 
   @override
   void initState() {
     super.initState();
-    _ringCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    )..repeat();
-    _shakeCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 500),
-    );
-    _countdownCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 5),
-    );
     if (widget.pendingOrder != null) {
       _amountStr = widget.pendingOrder!.totalAmount.toStringAsFixed(2);
       _amountCtrl.text = _amountStr;
@@ -140,9 +126,6 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
     _timer?.cancel();
     _retryTimer?.cancel();
     _apduTimer?.cancel();
-    _ringCtrl.dispose();
-    _shakeCtrl.dispose();
-    _countdownCtrl.dispose();
     _amountCtrl.dispose();
     _otpCtrl.dispose();
     NfcService.stopSession();
@@ -161,7 +144,6 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
   void _start5SecRetryTimer() {
     _retryTimer?.cancel();
     if (!mounted || _writeCompleted || _step == FlowStep.ready) return;
-    _countdownCtrl.forward(from: 0);
     setState(() => _retrySecondsLeft = 5);
     _retryTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted || _writeCompleted || _step == FlowStep.ready) {
@@ -171,7 +153,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
       if (_retrySecondsLeft <= 1) {
         timer.cancel();
         setState(() => _retrySecondsLeft = 0);
-        _startWriteFlow(simulate: false);
+        _startWriteFlow();
       } else {
         setState(() => _retrySecondsLeft--);
       }
@@ -251,7 +233,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
 
   void _handleOtpNext() {
     if (_otpStr.trim() != _generatedOtp) {
-      setState(() => _errorMsg = 'Incorrect OTP. Use demo OTP $_generatedOtp.');
+      setState(() => _errorMsg = 'Verification code does not match. Please try again.');
       return;
     }
     _startWriteFlow();
@@ -280,7 +262,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
     });
   }
 
-  Future<void> _startWriteFlow({bool simulate = false}) async {
+  Future<void> _startWriteFlow() async {
     if (_writeCompleted || _step == FlowStep.writing) return;
     _retryTimer?.cancel();
     _apduTimer?.cancel();
@@ -306,14 +288,8 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
       }
     });
 
-    if (simulate) {
-      await Future.delayed(const Duration(milliseconds: 500));
-      await _completeWriteSuccess();
-      return;
-    }
-
     final useWalletActivation =
-        widget.userEmail != null && widget.userEmail!.isNotEmpty && !simulate;
+        widget.userEmail != null && widget.userEmail!.isNotEmpty;
     final result = useWalletActivation
         ? await NfcService.activateCardWallet(
             cardId: widget.cardId,
@@ -322,7 +298,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
             balance: widget.userBalance ?? 0.0,
             spendLimit: _amount > 0
                 ? _amount.toDouble()
-                : (widget.userBalance ?? 5000.0),
+                : (widget.userBalance ?? 0.0),
             accountSlot: widget.accountSlot,
             singleTapAutoLock: widget.singleTapAutoLock,
             pinVerified: true,
@@ -341,9 +317,10 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
       }
       await _completeWriteSuccess();
     } else {
-      _shakeCtrl.forward(from: 0);
       setState(() {
-        _errorMsg = (result['error'] as String?) ?? 'NFC write failed.';
+        _errorMsg = humanizeError(
+          (result['error'] as String?) ?? 'Could not authorize card.',
+        );
         _step = FlowStep.error;
       });
       _start5SecRetryTimer();
@@ -425,7 +402,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
                                 overflow: TextOverflow.ellipsis,
                                 style: T.text(17, w: T.w800)),
                             Text(
-                              'JCOP4 J3R150 · Turing Composition MAC',
+                              'TAPATAN NFC PAYMENT',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: T.mono(10, w: T.w700, color: T.skyDeep),
@@ -455,14 +432,18 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
     // Fullscreen NFC Tap / Approved / Failed screen
     final isFail = _step == FlowStep.error;
     final isReady = _step == FlowStep.ready || _step == FlowStep.success;
-    final tone = isFail ? T.red500 : (isReady ? T.teal : T.skyDeep);
     final headline = isReady
         ? 'Approved ✓'
         : isFail
-            ? 'Unauthorized Card'
+            ? 'Card Not Recognized'
             : _step == FlowStep.authenticating
                 ? 'Updating Card State…'
                 : 'Pay ₱${_amount.toStringAsFixed(2)}';
+    final scanState = isReady
+        ? CardScanState.success
+        : isFail
+            ? CardScanState.retry
+            : CardScanState.scanning;
 
     return Material(
       type: MaterialType.transparency,
@@ -480,8 +461,8 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
                 children: [
                   const SizedBox(height: 16),
                   Text(
-                    'ISO 14443-4 · JCOP4 J3R150',
-                    style: T.mono(11, w: T.w700, color: T.skyDeep, ls: 1.1),
+                    'TAPATAN SMART CARD',
+                    style: T.mono(10.5, w: T.w700, color: T.skyDeep, ls: 1.3),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -490,80 +471,22 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
                     style: T.text(22, w: T.w800),
                   ),
                   Expanded(
-                    child: AnimatedBuilder(
-                      animation: _shakeCtrl,
-                      builder: (_, child) {
-                        final v = _shakeCtrl.value;
-                        final dx = isFail && _shakeCtrl.isAnimating
-                            ? (v < .25 ? -8.0 : v < .5 ? 8.0 : -4.0)
-                            : 0.0;
-                        return Transform.translate(
-                            offset: Offset(dx, 0), child: child);
-                      },
-                      child: Center(
-                        child: Stack(
-                          alignment: Alignment.center,
-                          clipBehavior: Clip.none,
-                          children: [
-                            if (!isFail && !isReady)
-                              for (var i = 0; i < 3; i++)
-                                AnimatedBuilder(
-                                  animation: _ringCtrl,
-                                  builder: (_, _) {
-                                    final p =
-                                        ((_ringCtrl.value * 2.4 - i * .8) /
-                                                2.4) %
-                                            1.0;
-                                    final pp = p < 0 ? p + 1 : p;
-                                    final eased = Curves.easeOut.transform(pp);
-                                    return Opacity(
-                                      opacity: (.8 * (1 - eased)).clamp(0, 1),
-                                      child: Transform.scale(
-                                        scale: .4 + 1.2 * eased,
-                                        child: Container(
-                                          width: 208,
-                                          height: 208,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: T.op(tone, .18),
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                            if (isFail && _retrySecondsLeft > 0)
-                              SizedBox(
-                                width: 224,
-                                height: 224,
-                                child: AnimatedBuilder(
-                                  animation: _countdownCtrl,
-                                  builder: (_, _) => CustomPaint(
-                                    painter: _FlowCountdownPainter(
-                                        _countdownCtrl.value),
-                                  ),
-                                ),
-                              ),
-                            AnimatedScale(
-                              scale: isReady ? 1.1 : 1.0,
-                              duration: const Duration(milliseconds: 250),
-                              child: Glass(
-                                radius: 64,
-                                width: 128,
-                                height: 128,
-                                child: Icon(
-                                  isReady
-                                      ? LucideIcons.check
-                                      : isFail
-                                          ? LucideIcons.shieldAlert
-                                          : LucideIcons.nfc,
-                                  size: 56,
-                                  color: tone,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                    child: Center(
+                      child: CardNfcScanStage(
+                        state: scanState,
+                        handle: (widget.userHandle != null &&
+                                widget.userHandle!.isNotEmpty)
+                            ? widget.userHandle!
+                            : '@tapat',
+                        retrySecondsLeft: _retrySecondsLeft,
+                        statusLabel: isFail
+                            ? (_errorMsg.isNotEmpty
+                                ? _errorMsg
+                                : 'Hold your card steady against the back of your phone.')
+                            : isReady
+                                ? 'Payment verified'
+                                : 'Hold your card against the back of your phone',
+                        onTapCard: isFail ? _startWriteFlow : null,
                       ),
                     ),
                   ),
@@ -674,6 +597,9 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
   }
 
   Widget _buildPinSheetBody() {
+    final handle = (widget.userHandle != null && widget.userHandle!.isNotEmpty)
+        ? widget.userHandle!
+        : '@tapat';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -691,19 +617,44 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
             if (_pinRetriesLeft >= 0)
               Badge2(
                 _pinRetriesLeft == 0 ? 'LOCKED' : '$_pinRetriesLeft TRIES LEFT',
-                color: _pinRetriesLeft <= 1 ? T.red500 : T.teal,
-                textColor: _pinRetriesLeft <= 1 ? T.red500 : T.tealPressed,
+                color: _pinRetriesLeft <= 1 ? const Color(0xFFFB7185) : T.teal,
+                textColor: _pinRetriesLeft <= 1
+                    ? const Color(0xFFBE123C)
+                    : T.tealPressed,
               ),
           ],
         ),
-        PinDots(n: _pinStr.length, max: 6),
+        const SizedBox(height: 10),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 236),
+            child: TapatCard3D(
+              compact: true,
+              handle: handle,
+              litPads: _pinStr.length,
+              chipError: _errorMsg.isNotEmpty,
+              badge: 'ENTER PIN',
+              interactive: false,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         if (_errorMsg.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0x1AE11D48),
+              borderRadius: BorderRadius.circular(12),
+            ),
             child: Text(
-              _errorMsg,
+              humanizeError(_errorMsg),
               textAlign: TextAlign.center,
-              style: T.text(12, color: T.red500),
+              style: T.text(
+                12,
+                w: T.w600,
+                color: const Color(0xFFBE123C),
+              ),
             ),
           ),
         Numpad(
@@ -730,7 +681,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'High-value payment detected (≥ ₱1,000). Enter 6-digit email OTP (demo: $_generatedOtp).',
+          'High-value payment detected (≥ ₱1,000). Enter the 6-digit verification code sent to your email.',
           style: T.text(12, color: T.inkMuted),
         ),
         const SizedBox(height: 12),
@@ -738,7 +689,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
           label: 'Email OTP (Step 2 of 2)',
           mono: true,
           controller: _otpCtrl,
-          hint: '123456',
+          hint: '••••••',
           maxLength: 6,
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -748,9 +699,17 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
           }),
         ),
         if (_errorMsg.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(_errorMsg, style: T.text(12, color: T.red500)),
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0x1AE11D48),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              humanizeError(_errorMsg),
+              style: T.text(12, w: T.w600, color: const Color(0xFFBE123C)),
+            ),
           ),
         Row(
           children: [
@@ -770,57 +729,44 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
   }
 
   Widget _buildWritingBottom() {
-    return Column(
-      children: [
-        Glass(
-          radius: 22,
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            children: [
-              for (var i = 0; i < _apduLines.length; i++)
-                Padding(
-                  padding: EdgeInsets.only(top: i == 0 ? 0 : 6),
-                  child: Row(
-                    children: [
-                      i < _apduIdx
-                          ? const Icon(LucideIcons.check,
-                              size: 14, color: T.teal)
-                          : SizedBox(
-                              width: 14,
-                              child: Center(
-                                  child: Text('›',
-                                      style: T.text(12, color: T.inkFaint)))),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _apduLines[i],
-                          style: T.mono(
-                            11.5,
-                            color: i < _apduIdx
-                                ? T.teal
-                                : i == _apduIdx
-                                    ? T.skyDeep
-                                    : T.inkFaint,
+    return Glass(
+      radius: 22,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        children: [
+          for (var i = 0; i < _apduLines.length; i++)
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 6),
+              child: Row(
+                children: [
+                  i < _apduIdx
+                      ? const Icon(LucideIcons.check, size: 14, color: T.teal)
+                      : SizedBox(
+                          width: 14,
+                          child: Center(
+                            child: Text('›', style: T.text(12, color: T.inkFaint)),
                           ),
                         ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _apduLines[i],
+                      style: T.text(
+                        12,
+                        w: i < _apduIdx ? T.w700 : T.w500,
+                        color: i < _apduIdx
+                            ? T.teal
+                            : i == _apduIdx
+                                ? T.skyDeep
+                                : T.inkFaint,
                       ),
-                      if (i < _apduIdx)
-                        Text('9000',
-                            style: T.mono(11, color: T.tealPressed)),
-                    ],
+                    ),
                   ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Btn.text(
-          'Arm via Provisioned JCOP4 Card',
-          variant: BtnVariant.glass,
-          width: double.infinity,
-          onTap: () => _startWriteFlow(simulate: true),
-        ),
-      ],
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -845,7 +791,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
               ),
               const SizedBox(height: 4),
               Text(
-                'TM•${_payload?.token ?? "9000"} · MAC verified · $mins:$secs left',
+                'Verified · ${_payload?.token ?? "Active"} · $mins:$secs left',
                 style: T.mono(11, w: T.w700, color: T.teal),
                 textAlign: TextAlign.center,
               ),
@@ -860,7 +806,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
         ),
         const SizedBox(height: 8),
         Btn.text(
-          'Disarm / Revert Card',
+          'Lock Card',
           variant: BtnVariant.glass,
           width: double.infinity,
           onTap: () async {
@@ -874,8 +820,9 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
               _reset();
             } else {
               setState(() {
-                _errorMsg =
-                    (result['error'] as String?) ?? 'Failed to disarm card.';
+                _errorMsg = humanizeError(
+                  (result['error'] as String?) ?? 'Could not lock card.',
+                );
                 _step = FlowStep.error;
               });
             }
@@ -888,69 +835,17 @@ class _NfcFlowScreenState extends State<NfcFlowScreen>
   Widget _buildErrorBottom() {
     return Column(
       children: [
-        Text(
-          _errorMsg.isNotEmpty
-              ? _errorMsg
-              : 'SW 0x6982 · SECURITY_STATUS_NOT_SATISFIED',
-          textAlign: TextAlign.center,
-          style: T.mono(11.5, color: T.red500),
-        ),
-        if (_retrySecondsLeft > 0) ...[
-          const SizedBox(height: 4),
-          Text(
-            'Auto-rescanning in ${_retrySecondsLeft}s…',
-            style: T.text(12, color: T.inkMuted),
-          ),
-        ],
-        const SizedBox(height: 12),
         Btn.text(
           _retrySecondsLeft > 0
-              ? 'Retry Now (${_retrySecondsLeft}s)'
-              : 'Retry Now',
+              ? 'Try Again (${_retrySecondsLeft}s)'
+              : 'Try Again',
           variant: BtnVariant.glass,
           width: double.infinity,
-          onTap: () => _startWriteFlow(simulate: false),
+          onTap: _startWriteFlow,
         ),
-        const SizedBox(height: 8),
-        Btn.text(
-          'Arm via Provisioned JCOP4 Card',
-          width: double.infinity,
-          onTap: () => _startWriteFlow(simulate: true),
-        ),
+        const SizedBox(height: 10),
+        LinkText('Cancel', onTap: _closeFlow),
       ],
     );
   }
-}
-
-class _FlowCountdownPainter extends CustomPainter {
-  final double progress;
-  _FlowCountdownPainter(this.progress);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final r = size.width * .45;
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = size.width * .03
-        ..color = T.inkOp(.1),
-    );
-    canvas.drawArc(
-      Rect.fromCircle(center: c, radius: r),
-      -1.5708,
-      6.2832 * (1 - progress),
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = size.width * .03
-        ..strokeCap = StrokeCap.round
-        ..color = T.amber500,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_FlowCountdownPainter old) => old.progress != progress;
 }

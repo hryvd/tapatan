@@ -15,6 +15,7 @@ import '../ui/chip_wallet_sheet.dart';
 import '../ui/tapat_card_3d.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
+import '../utils/error_messages.dart';
 import '../utils/lucide_icons.dart';
 
 class _CardMeta {
@@ -89,11 +90,11 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
   int _idx = 0;
   bool _flip = false;
   bool _xray = false;
-  bool _drawerOpen = true;
+  bool _spreadAll = false;
+  bool _drawerOpen = false;
   bool _syncing = false;
   String _syncStatus = '';
   final ValueNotifier<int> _tokenTick = ValueNotifier<int>(0);
-  int _sigCounter = 42;
   int _pulseCount = 0;
   int _swipeDir = 0;
   int _revealSecs = 0;
@@ -105,6 +106,8 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
   Timer? _tokenTimer;
   late final AnimationController _pulseCtrl;
   late final AnimationController _xrayTraceCtrl;
+  late final AnimationController _xraySpreadCtrl;
+  late final AnimationController _releaseCtrl;
 
   @override
   void initState() {
@@ -117,6 +120,14 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
       vsync: this,
       duration: const Duration(seconds: 2),
     );
+    _xraySpreadCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 480),
+    );
+    _releaseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+    )..forward();
     _loadMeta();
     _tokenTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (mounted) _tokenTick.value++;
@@ -130,6 +141,8 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
     _tokenTick.dispose();
     _pulseCtrl.dispose();
     _xrayTraceCtrl.dispose();
+    _xraySpreadCtrl.dispose();
+    _releaseCtrl.dispose();
     super.dispose();
   }
 
@@ -235,7 +248,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                       ? 'Mastercard Tokenized'
                       : 'Visa Tokenized');
       final tag = isPhysical
-          ? 'Physical · J3R150'
+          ? 'Physical · Smart Card'
           : kind == 'pass'
               ? 'Pass · ${(m?.format ?? c.type) == 'barcode' ? 'Barcode' : 'QR'}'
               : kind == 'bank'
@@ -250,7 +263,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
             name: c.provider.isNotEmpty ? c.provider : 'Tapat Card',
             material: material,
             network: network,
-            num: c.cardNumber.isNotEmpty ? c.cardNumber : '4532 •••• •••• 8821',
+            num: c.cardNumber.isNotEmpty ? c.cardNumber : '•••• •••• •••• ••••',
             kind: kind,
             physical: isPhysical,
             format: m?.format ?? (c.type == 'barcode' ? 'barcode' : 'qr'),
@@ -267,7 +280,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
     if (list.isEmpty) {
       final tail = user.cardId.length >= 4
           ? user.cardId.substring(user.cardId.length - 4)
-          : '8821';
+          : '••••';
       final holder = user.name.trim().isNotEmpty
           ? user.name.trim().toUpperCase()
           : 'TAPAT MEMBER';
@@ -275,25 +288,25 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
         _ResolvedCard(
           raw: CardData(
             id: 'card-tapat-primary',
-            provider: 'Tapat JCOP4 Card',
-            cardNumber: '4532 •••• •••• $tail',
+            provider: 'Tapat Smart Card',
+            cardNumber: '•••• •••• •••• $tail',
             holderName: holder,
             expiry: '12/29',
-            cvv: '882',
+            cvv: '•••',
             type: 'visa',
             colors: const [Color(0xFF0369A1), Color(0xFF0891B2)],
             balance: user.balance,
           ),
           ui: ui_card.CardData(
             id: 'card-tapat-primary',
-            name: 'Tapat JCOP4 Card',
+            name: 'Tapat Smart Card',
             material: 'obsidian',
-            network: 'ISO 14443-4',
-            num: '4532 •••• •••• $tail',
+            network: 'NFC CARD',
+            num: '•••• •••• •••• $tail',
             kind: 'virtual',
             physical: true,
           ),
-          tag: 'Physical · J3R150',
+          tag: 'Physical · Smart Card',
           limit: 50000,
           isSyntheticPrimary: true,
         ),
@@ -305,8 +318,10 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
 
   void _setXray(bool next) {
     if (next) {
+      _xraySpreadCtrl.forward(from: 0);
       _xrayTraceCtrl.repeat();
     } else {
+      _xraySpreadCtrl.reverse();
       _xrayTraceCtrl.stop();
     }
   }
@@ -329,7 +344,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
   Future<void> _inspectChipWallet() async {
     if (_inspecting || _syncing) return;
     setState(() => _inspecting = true);
-    showToast(context, 'Hold JCOP4 card to inspect chip wallet…');
+    showToast(context, 'Hold your card to inspect chip wallet…');
     final result = await NfcService.inspectCardWallet();
     if (!mounted) return;
     setState(() => _inspecting = false);
@@ -338,7 +353,8 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
     } else {
       showToast(
         context,
-        (result['error'] as String?) ?? 'Could not read JCOP4 chip wallet',
+        (result['error'] as String?) ?? 'Could not read card details.',
+        isError: true,
       );
     }
   }
@@ -348,7 +364,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
     final user = ref.read(userProvider);
     setState(() {
       _syncing = true;
-      _syncStatus = 'Hold your Tapat JCOP4 Card steady against the phone…';
+      _syncStatus = 'Hold your smart card steady against the phone…';
       _pulseCount++;
     });
     _pulseCtrl.forward(from: 0);
@@ -375,18 +391,19 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
           );
       setState(() {
         _syncing = false;
-        _sigCounter++;
         _syncStatus =
-            'Bound to ${user.name.isNotEmpty ? user.name : 'Account'} · UID: ${uid.isNotEmpty ? uid : 'Verified'}';
+            'Linked to ${user.name.isNotEmpty ? user.name : 'Account'}';
       });
-      showToast(context, 'JCOP4 hardware synced · APDU 0x9000');
+      showToast(context, 'Smart card synced successfully');
     } else {
-      final err = (result['error'] as String?) ?? 'JCOP4 tap timed out or failed';
+      final err = humanizeError(
+        (result['error'] as String?) ?? 'Could not sync card. Please try again.',
+      );
       setState(() {
         _syncing = false;
         _syncStatus = err;
       });
-      showToast(context, err);
+      showToast(context, err, isError: true);
     }
   }
 
@@ -495,12 +512,14 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        current.tag,
+                        _spreadAll
+                            ? 'All Cards Out (${cards.length})'
+                            : current.tag,
                         style: T.text(12, w: T.w600, color: T.inkMuted),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        current.ui.name,
+                        _spreadAll ? 'Your Wallet' : current.ui.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: T.text(22, w: T.w800, height: 1.15),
@@ -510,159 +529,221 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                 ),
                 const SizedBox(width: 8),
                 Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
+                    PressScale(
+                      onTap: () {
+                        setState(() => _spreadAll = !_spreadAll);
+                        _releaseCtrl.forward(from: 0);
+                      },
+                      child: Container(
+                        height: 36,
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        decoration: BoxDecoration(
+                          color: _spreadAll ? T.tealPale : Colors.white,
+                          borderRadius: BorderRadius.circular(99),
+                          boxShadow: T.pillShadow,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              LucideIcons.layers,
+                              size: 14,
+                              color: _spreadAll ? T.tealPressed : T.ink,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              _spreadAll ? 'Focus' : 'Spread',
+                              style: T.text(
+                                11.5,
+                                w: T.w700,
+                                color: _spreadAll ? T.tealPressed : T.ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
                     _RoundDockBtn(
                       icon: LucideIcons.plus,
                       primary: true,
                       onTap: () => _openAddCardSheet(user),
                     ),
-                    const SizedBox(width: 6),
-                    _RoundDockBtn(
-                      icon: LucideIcons.chevronLeft,
-                      onTap: () => _stepCard(-1, cards.length),
-                    ),
-                    const SizedBox(width: 6),
-                    _RoundDockBtn(
-                      icon: LucideIcons.chevronRight,
-                      onTap: () => _stepCard(1, cards.length),
-                    ),
                   ],
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 10),
 
-            // ── 3D Stage + Stacked Fan Deck ──────────────────────────────
-            SizedBox(
-              height: 270,
-              child: Stack(
-                clipBehavior: Clip.none,
-                alignment: Alignment.topCenter,
-                children: [
-                  // Fan deck behind [2, 1] (no Opacity saveLayer; crisp tint dim)
-                  for (final offset in [2, 1])
-                    if (cards.length > offset)
-                      Builder(
-                        builder: (_) {
-                          final bgCard = cards[(safeIdx + offset) % cards.length];
-                          final scale = 1 - offset * 0.07;
-                          final dy = -offset * 20.0;
-                          final m = Matrix4.identity()
-                            ..setEntry(3, 2, 0.001)
-                            ..rotateX(-18 * math.pi / 180)
-                            ..scaleByDouble(scale, scale, 1.0, 1.0);
-                          return Positioned(
-                            top: 34 + dy,
-                            child: IgnorePointer(
-                              child: RepaintBoundary(
-                                child: Transform(
-                                  alignment: Alignment.center,
-                                  transform: m,
-                                  child: SizedBox(
-                                    width: 290,
-                                    child: Container(
-                                      foregroundDecoration: BoxDecoration(
-                                        color: Color.fromRGBO(
-                                          242,
-                                          247,
-                                          249,
-                                          offset == 2 ? 0.56 : 0.30,
-                                        ),
-                                        borderRadius: BorderRadius.circular(T.rCard),
-                                      ),
-                                      child: ui_card.CardFace(
-                                        card: bgCard.ui,
-                                        holder: holder,
-                                      ),
-                                    ),
-                                  ),
+            if (_spreadAll) ...[
+              // ── Spread Mode: Every card pulled completely out of the wallet ─
+              for (var i = 0; i < cards.length; i++)
+                AnimatedBuilder(
+                  animation: _releaseCtrl,
+                  builder: (_, child) {
+                    final st = (i * 0.12).clamp(0.0, 0.5);
+                    final raw = ((_releaseCtrl.value - st) / (1.0 - st)).clamp(0.0, 1.0);
+                    final t = const Cubic(0.22, 1.0, 0.36, 1.0).transform(raw);
+                    return Opacity(
+                      opacity: t,
+                      child: Transform.translate(
+                        offset: Offset(0, (1.0 - t) * (28.0 + i * 10.0)),
+                        child: Transform.scale(
+                          scale: 0.94 + 0.06 * t,
+                          child: child,
+                        ),
+                      ),
+                    );
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: PressScale(
+                      scale: .98,
+                      onTap: () {
+                        setState(() {
+                          _swipeDir = i >= safeIdx ? 1 : -1;
+                          _idx = i;
+                          _flip = false;
+                          _xray = false;
+                          _spreadAll = false;
+                        });
+                      },
+                      child: Stack(
+                        children: [
+                          cards[i].ui.physical
+                              ? TapatCard3D(
+                                  handle: user.displayHandle,
+                                  holder: holder,
+                                  cardNumber: cards[i].ui.num,
+                                  forgedPads: 6,
+                                  litPads: user.cardArmed ? 6 : 3,
+                                  nfcActive: user.cardArmed,
+                                  armed: user.cardArmed,
+                                  frozen: _frozen[cards[i].ui.id] == true,
+                                  interactive: false,
+                                )
+                              : ui_card.CardFace(
+                                  card: cards[i].ui,
+                                  holder: holder,
+                                  frozen: _frozen[cards[i].ui.id] == true,
+                                ),
+                          if (i == safeIdx)
+                            Positioned(
+                              top: 12,
+                              right: 12,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 9, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: .42),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text(
+                                  'SELECTED',
+                                  style: T.mono(9, w: T.w700, color: T.tealMint),
                                 ),
                               ),
                             ),
-                          );
-                        },
-                      ),
-
-                  // Foreground active 3D card (or X-Ray 3-layer stack)
-                  if (_xray && current.ui.physical)
-                    Positioned.fill(
-                      child: GestureDetector(
-                        onDoubleTap: () {
-                          _setXray(false);
-                          setState(() => _xray = false);
-                        },
-                        child: Center(
-                          child: SizedBox(
-                            width: 264,
-                            child: _XRayExplodedCard(
-                              traceAnim: _xrayTraceCtrl,
-                              pinRetriesLeft: user.pinRetriesLeft,
-                              armed: user.cardArmed,
-                            ),
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    ui_card.Card3D(
-                      key: ValueKey('stage-${current.ui.id}-$safeIdx'),
-                      flipped: _flip,
-                      gyro: true,
-                      enterFrom: _swipeDir == 0
-                          ? const Offset(0, 18)
-                          : Offset(_swipeDir * 24.0, -34.0),
-                      onFlip: () {
-                        _setXray(false);
-                        setState(() {
-                          _xray = false;
-                          _flip = !_flip;
-                        });
-                      },
-                      onSwipe: (dir) => _stepCard(dir, cards.length),
-                      onSwipeHorizontal: (dir) => _stepCard(dir, cards.length),
-                      front: (tx, ty) => current.ui.physical
-                          ? TapatCard3D(
-                              handle: user.displayHandle,
-                              holder: holder,
-                              cardNumber: current.ui.num,
-                              forgedPads: 6,
-                              litPads: user.cardArmed ? 6 : 3,
-                              nfcActive: _syncing || user.cardArmed,
-                              armed: user.cardArmed,
-                              frozen: isFrozen,
-                              interactive: false,
-                              externalTilt: Offset(tx, ty),
-                            )
-                          : ui_card.CardFace(
-                              card: current.ui,
-                              holder: holder,
-                              tiltX: tx,
-                              tiltY: ty,
-                              frozen: isFrozen,
-                            ),
-                      back: _CardBackFace(
-                        resolved: current,
-                        uid: uidText,
-                        tokenTick: _tokenTick,
-                        onCopyUid: () {
-                          Clipboard.setData(ClipboardData(text: uidText));
-                          showToast(context, 'Hardware UID copied');
-                        },
+                        ],
                       ),
                     ),
+                  ),
+                ),
+            ] else ...[
+              // ── Interactive 3D Card Stage (No dim overlay behind card) ───
+              SizedBox(
+                height: 248,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.center,
+                  children: [
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 340),
+                      switchInCurve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                      switchOutCurve: Curves.easeInCubic,
+                      child: (_xray && current.ui.physical)
+                          ? GestureDetector(
+                              key: ValueKey('xray-${current.ui.id}'),
+                              onDoubleTap: () {
+                                _setXray(false);
+                                setState(() => _xray = false);
+                              },
+                              child: Center(
+                                child: SizedBox(
+                                  width: 264,
+                                  child: _XRayExplodedCard(
+                                    spreadAnim: _xraySpreadCtrl,
+                                    traceAnim: _xrayTraceCtrl,
+                                    pinRetriesLeft: user.pinRetriesLeft,
+                                    armed: user.cardArmed,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : ui_card.Card3D(
+                              key: ValueKey('stage-${current.ui.id}-$safeIdx'),
+                              flipped: _flip,
+                              gyro: true,
+                              stageHeight: 244,
+                              cardTop: 22,
+                              enterFrom: _swipeDir == 0
+                                  ? const Offset(0, 18)
+                                  : Offset(_swipeDir * 24.0, -28.0),
+                              onFlip: () {
+                                _setXray(false);
+                                setState(() {
+                                  _xray = false;
+                                  _flip = !_flip;
+                                });
+                              },
+                              onSwipe: (dir) => _stepCard(dir, cards.length),
+                              onSwipeHorizontal: (dir) =>
+                                  _stepCard(dir, cards.length),
+                              front: (tx, ty) => current.ui.physical
+                                  ? TapatCard3D(
+                                      handle: user.displayHandle,
+                                      holder: holder,
+                                      cardNumber: current.ui.num,
+                                      forgedPads: 6,
+                                      litPads: user.cardArmed ? 6 : 3,
+                                      nfcActive: _syncing || user.cardArmed,
+                                      armed: user.cardArmed,
+                                      frozen: isFrozen,
+                                      interactive: false,
+                                      externalTilt: Offset(tx, ty),
+                                    )
+                                  : ui_card.CardFace(
+                                      card: current.ui,
+                                      holder: holder,
+                                      tiltX: tx,
+                                      tiltY: ty,
+                                      frozen: isFrozen,
+                                    ),
+                              back: _CardBackFace(
+                                resolved: current,
+                                uid: uidText,
+                                tokenTick: _tokenTick,
+                                onCopyUid: () {
+                                  Clipboard.setData(
+                                      ClipboardData(text: uidText));
+                                  showToast(context, 'Card ID copied');
+                                },
+                              ),
+                            ),
+                    ),
 
-                  // Sync pulse wave overlay (alpha directly on border, no saveLayer)
-                  if (_pulseCount > 0)
-                    AnimatedBuilder(
-                      animation: _pulseCtrl,
-                      builder: (_, _) {
-                        if (!_pulseCtrl.isAnimating && _pulseCtrl.value == 1.0) {
-                          return const SizedBox.shrink();
-                        }
-                        final v = Curves.easeOut.transform(_pulseCtrl.value);
-                        return Positioned(
-                          top: 46,
-                          child: IgnorePointer(
+                    if (_pulseCount > 0)
+                      AnimatedBuilder(
+                        animation: _pulseCtrl,
+                        builder: (_, _) {
+                          if (!_pulseCtrl.isAnimating &&
+                              _pulseCtrl.value == 1.0) {
+                            return const SizedBox.shrink();
+                          }
+                          final v = Curves.easeOut.transform(_pulseCtrl.value);
+                          return IgnorePointer(
                             child: Transform.scale(
                               scale: 0.55 + v * 0.85,
                               child: Container(
@@ -674,45 +755,193 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      },
-                    ),
-                ],
+                          );
+                        },
+                      ),
+                  ],
+                ),
               ),
-            ),
 
-            // ── Dot Pagination ───────────────────────────────────────────
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                for (var i = 0; i < cards.length; i++)
-                  GestureDetector(
-                    onTap: () {
-                      _setXray(false);
-                      _revealTimer?.cancel();
-                      setState(() {
-                        _swipeDir = i >= safeIdx ? 1 : -1;
-                        _idx = i;
-                        _flip = false;
-                        _xray = false;
-                        _revealSecs = 0;
-                      });
+              // ── Dot Pagination ─────────────────────────────────────────
+              if (cards.length > 1) ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    for (var i = 0; i < cards.length; i++)
+                      GestureDetector(
+                        onTap: () {
+                          _setXray(false);
+                          _revealTimer?.cancel();
+                          setState(() {
+                            _swipeDir = i >= safeIdx ? 1 : -1;
+                            _idx = i;
+                            _flip = false;
+                            _xray = false;
+                            _revealSecs = 0;
+                          });
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          margin: const EdgeInsets.symmetric(horizontal: 3),
+                          height: 6,
+                          width: i == safeIdx ? 20 : 6,
+                          decoration: BoxDecoration(
+                            color: i == safeIdx ? T.teal : T.slate300,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              // ── All Cards Released From Wallet (Vivid Fanned Cascade) ───
+              Padding(
+                padding: const EdgeInsets.only(left: 2, bottom: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'CARDS OUT OF WALLET',
+                      style: T.label.copyWith(color: T.inkSubtle),
+                    ),
+                    Text(
+                      '${cards.length} ${cards.length == 1 ? 'card' : 'cards'}',
+                      style: T.text(11, w: T.w700, color: T.inkMuted),
+                    ),
+                  ],
+                ),
+              ),
+              for (var i = 0; i < cards.length; i++)
+                Builder(builder: (_) {
+                  final c = cards[i];
+                  final sel = i == safeIdx;
+                  final m = ui_card.kMaterials[c.ui.material] ??
+                      ui_card.kMaterials['cyber']!;
+                  final isLight = c.ui.material == 'chrome';
+                  final txtCol = isLight ? T.slate900 : Colors.white;
+                  final cardFrozen = _frozen[c.ui.id] == true;
+                  final tail = c.ui.num.length >= 4
+                      ? c.ui.num.substring(c.ui.num.length - 4)
+                      : c.ui.num;
+
+                  return AnimatedBuilder(
+                    animation: _releaseCtrl,
+                    builder: (_, child) {
+                      final st = (i * 0.10).clamp(0.0, 0.45);
+                      final raw = ((_releaseCtrl.value - st) / (1.0 - st))
+                          .clamp(0.0, 1.0);
+                      final t = const Cubic(0.22, 1.0, 0.36, 1.0).transform(raw);
+                      return Opacity(
+                        opacity: t,
+                        child: Transform.translate(
+                          offset: Offset(0, (1.0 - t) * (18.0 + i * 8.0)),
+                          child: child,
+                        ),
+                      );
                     },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      height: 6,
-                      width: i == safeIdx ? 20 : 6,
-                      decoration: BoxDecoration(
-                        color: i == safeIdx ? T.teal : T.slate300,
-                        borderRadius: BorderRadius.circular(99),
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: PressScale(
+                        scale: .98,
+                        onTap: () {
+                          _setXray(false);
+                          _revealTimer?.cancel();
+                          setState(() {
+                            _swipeDir = i >= safeIdx ? 1 : -1;
+                            _idx = i;
+                            _flip = false;
+                            _xray = false;
+                            _revealSecs = 0;
+                          });
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 240),
+                          curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 14),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(22),
+                            color: m.base,
+                            gradient: m.layers.last,
+                            border: sel
+                                ? Border.all(color: T.tealMint, width: 1.6)
+                                : null,
+                            boxShadow: sel ? T.strongShadow : T.pillShadow,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(6),
+                                  color: Colors.white.withValues(alpha: .16),
+                                ),
+                                child: Icon(
+                                  c.ui.physical
+                                      ? LucideIcons.nfc
+                                      : LucideIcons.creditCard,
+                                  size: 15,
+                                  color: txtCol,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      c.ui.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: T.text(14, w: T.w800, color: txtCol),
+                                    ),
+                                    Text(
+                                      '${c.tag} · •••• $tail',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: T.mono(
+                                        10.5,
+                                        color: txtCol.withValues(alpha: .78),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 9, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: cardFrozen
+                                      ? Colors.white.withValues(alpha: .82)
+                                      : sel
+                                          ? T.tealBright.withValues(alpha: .26)
+                                          : Colors.white.withValues(alpha: .16),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text(
+                                  cardFrozen
+                                      ? 'FROZEN'
+                                      : (sel ? 'IN FOCUS' : 'OUT'),
+                                  style: T.mono(
+                                    9.5,
+                                    w: T.w700,
+                                    color: cardFrozen ? T.skyDeep : txtCol,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
+                  );
+                }),
+              const SizedBox(height: 4),
+            ],
 
             // ── 4-Button Control Dock ────────────────────────────────────
             Glass(
@@ -727,6 +956,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                     onTap: () {
                       _setXray(false);
                       setState(() {
+                        _spreadAll = false;
                         _xray = false;
                         _flip = !_flip;
                       });
@@ -741,13 +971,14 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                         final next = !_xray;
                         _setXray(next);
                         setState(() {
+                          _spreadAll = false;
                           _flip = false;
                           _xray = next;
                         });
                       } else {
                         showToast(
                           context,
-                          'X-Ray is for the physical JCOP4 card',
+                          'X-Ray is available for your physical smart card.',
                         );
                       }
                     },
@@ -919,10 +1150,10 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                             ),
                             const SizedBox(height: 10),
                             _TelemetryRow(
-                              k: 'Last APDU SW',
+                              k: 'Card Sync',
                               v: Text(
-                                '0x9000 · #$_sigCounter',
-                                style: T.mono(12),
+                                'Verified · Active',
+                                style: T.mono(12, w: T.w700, color: T.teal),
                               ),
                             ),
                             if (_syncStatus.isNotEmpty) ...[
@@ -1731,23 +1962,25 @@ class _DynamicQrPainter extends CustomPainter {
 // ── 3-Layer X-Ray Hardware Inspection View ──────────────────────────────────
 
 class _XRayExplodedCard extends StatelessWidget {
+  final AnimationController spreadAnim;
   final AnimationController traceAnim;
   final int pinRetriesLeft;
   final bool armed;
 
   const _XRayExplodedCard({
+    required this.spreadAnim,
     required this.traceAnim,
     required this.pinRetriesLeft,
     required this.armed,
   });
 
-  // Gentle symmetric tilt (rotateX only, no Z/Y skew) keeps true ID-1 card proportions and level left/right alignment.
-  Widget _angledLayer(double dy, Widget child) {
+  Widget _angledLayer(double dy, double spreadT, Widget child) {
+    final tilt = 0.46 * spreadT;
     final m = Matrix4.identity()
       ..setEntry(3, 2, 0.001)
-      ..rotateX(0.46);
+      ..rotateX(tilt);
     return Transform.translate(
-      offset: Offset(0, dy),
+      offset: Offset(0, dy * spreadT),
       child: Transform(
         alignment: Alignment.center,
         transform: m,
@@ -1761,95 +1994,104 @@ class _XRayExplodedCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        // Bottom Layer: Silicon Die (NXP J3R150 DIE)
-        _angledLayer(
-          34,
-          Container(
-            decoration: BoxDecoration(
-              color: const Color(0xEA0B1828),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: T.op(T.teal, .4)),
-              boxShadow: T.strongShadow,
-            ),
-            alignment: Alignment.center,
-            child: Container(
-              width: 126,
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: T.op(T.tealBright, .16),
-                border: Border.all(color: T.tealMint),
-                borderRadius: BorderRadius.circular(8),
+    return AnimatedBuilder(
+      animation: spreadAnim,
+      builder: (_, _) {
+        final t = const Cubic(0.22, 1.0, 0.36, 1.0).transform(spreadAnim.value);
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            // Bottom Layer: Silicon Die
+            _angledLayer(
+              34,
+              t,
+              Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xEA0B1828),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: T.op(T.teal, .4)),
+                  boxShadow: T.strongShadow,
+                ),
+                alignment: Alignment.center,
+                child: Container(
+                  width: 126,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: T.op(T.tealBright, .16),
+                    border: Border.all(color: T.tealMint),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('NXP J3R150 DIE',
+                          style: T.mono(9, w: T.w700, color: Colors.white)),
+                      Text(
+                        'Secure Element',
+                        style: T.mono(8, color: T.tealLight),
+                      ),
+                      Text('EEPROM ● OK', style: T.mono(8, color: T.tealLight)),
+                      Text(
+                        'PIN ${pinRetriesLeft < 0 ? 5 : pinRetriesLeft}/5 tries',
+                        style: T.mono(8, color: T.tealLight),
+                      ),
+                      Text(
+                        'Session: ${armed ? 'armed' : 'idle'}',
+                        style: T.mono(8, color: T.tealLight),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('NXP J3R150 DIE',
-                      style: T.mono(9, w: T.w700, color: Colors.white)),
-                  Text(
-                    'TapatMFAApplet',
-                    style: T.mono(8, color: T.tealLight),
-                  ),
-                  Text('EEPROM ● OK', style: T.mono(8, color: T.tealLight)),
-                  Text(
-                    'PIN ${pinRetriesLeft < 0 ? 5 : pinRetriesLeft}/5 tries',
-                    style: T.mono(8, color: T.tealLight),
-                  ),
-                  Text(
-                    'TMAC tape: ${armed ? 'armed' : 'idle'}',
-                    style: T.mono(8, color: T.tealLight),
-                  ),
-                ],
-              ),
             ),
-          ),
-        ),
 
-        // Middle Layer: Sky/Teal ISO 14443-4 Coil + Animated Trace
-        _angledLayer(
-          0,
-          Container(
-            decoration: BoxDecoration(
-              color: T.op(T.teal, .10),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: T.op(T.tealBright, .5)),
-            ),
-            padding: const EdgeInsets.all(8),
-            child: AnimatedBuilder(
-              animation: traceAnim,
-              builder: (_, _) => CustomPaint(
-                painter: _AntennaPainter(traceAnim.value),
+            // Middle Layer: ISO 14443-4 Coil + Animated Trace
+            _angledLayer(
+              0,
+              t,
+              Container(
+                decoration: BoxDecoration(
+                  color: T.op(T.teal, .10),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: T.op(T.tealBright, .5)),
+                ),
+                padding: const EdgeInsets.all(8),
+                child: AnimatedBuilder(
+                  animation: traceAnim,
+                  builder: (_, _) => CustomPaint(
+                    painter: _AntennaPainter(traceAnim.value),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
 
-        // Top Layer: Frosted Sky Polycarbonate Shell + Hologram
-        _angledLayer(
-          -34,
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [T.white(.76), T.op(T.skyPale, .38)],
+            // Top Layer: Frosted Sky Polycarbonate Shell + Hologram
+            _angledLayer(
+              -34,
+              t,
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [T.white(.76), T.op(T.skyPale, .38)],
+                  ),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: T.skyBorder),
+                  boxShadow: T.glassShadow,
+                ),
+                padding: const EdgeInsets.all(12),
+                alignment: Alignment.topLeft,
+                child: Text(
+                  'tap@tan · polycarbonate + hologram',
+                  style: T.text(11, w: T.w800, color: T.ink),
+                ),
               ),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: T.skyBorder),
-              boxShadow: T.glassShadow,
             ),
-            padding: const EdgeInsets.all(12),
-            alignment: Alignment.topLeft,
-            child: Text(
-              'tap@tan · polycarbonate + hologram',
-              style: T.text(11, w: T.w800, color: T.ink),
-            ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
@@ -2278,21 +2520,6 @@ class _AddCardStudioState extends State<_AddCardStudio> {
               controller: _codeCtrl,
               hint: _kind == 'qr' ? 'https://…' : '4800016644801',
               onChanged: (_) => setState(() {}),
-            ),
-            GestureDetector(
-              onTap: () => setState(() {
-                final rnd = math.Random();
-                _codeCtrl.text = _kind == 'qr'
-                    ? 'TAPAT-${100000 + rnd.nextInt(899999)}'
-                    : '48000${10000000 + rnd.nextInt(89999999)}';
-              }),
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  'Scan from camera (demo fill)',
-                  style: T.text(12, w: T.w600, color: T.teal),
-                ),
-              ),
             ),
           ],
 

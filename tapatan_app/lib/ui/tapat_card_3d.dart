@@ -131,12 +131,12 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
     );
     _poseCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 460),
+      duration: const Duration(milliseconds: 520),
       value: 1.0,
     );
     _armedCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 360),
+      duration: const Duration(milliseconds: 420),
       value: widget.armed ? 1.0 : 0.0,
     );
     _pointerReturnCtrl = AnimationController(
@@ -154,8 +154,10 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
     }
   }
 
+  static const _curveSmooth = Cubic(0.22, 1.0, 0.36, 1.0);
+
   CardCameraPose _currentPose() {
-    final t = Curves.easeOutCubic.transform(_poseCtrl.value);
+    final t = _curveSmooth.transform(_poseCtrl.value);
     return CardCameraPose.lerp(_fromPose, _toPose, t);
   }
 
@@ -286,7 +288,7 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
             builder: (context, _) {
               final hasCustomPose = widget.cameraPose != null || _poseCtrl.isAnimating;
               final pose = _currentPose();
-              final armedT = Curves.easeOutCubic.transform(_armedCtrl.value);
+              final armedT = _curveSmooth.transform(_armedCtrl.value);
               final returning = _pointerReturnCtrl.isAnimating && !_pointerActive;
               final springPointer = returning
                   ? Offset.lerp(
@@ -739,8 +741,11 @@ class _SixPadEmvChip extends StatelessWidget {
     }
 
     return Semantics(
-      label: 'Hardware chip: $forgedPads gold pads forged, $litPads active',
-      child: Container(
+      label:
+          'PIN progress: $litPads of 6 digits · Hardware chip: $forgedPads gold pads forged, $litPads active',
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
         width: w,
         height: h,
         padding: const EdgeInsets.all(2),
@@ -748,17 +753,23 @@ class _SixPadEmvChip extends StatelessWidget {
           color: const Color(0xFF1E1A10),
           borderRadius: BorderRadius.circular(outerR),
           border: Border.all(
-            color: litPads > 0
-                ? T.op(T.tealMint, .45)
-                : forgedPads > 0
-                    ? T.white(.18)
-                    : T.op(T.skyLight, .25),
-            width: 0.6,
+            color: chipError
+                ? const Color(0x99FB7185)
+                : litPads > 0
+                    ? T.op(T.tealMint, .55)
+                    : forgedPads > 0
+                        ? T.white(.22)
+                        : T.op(T.skyLight, .25),
+            width: litPads > 0 ? 0.9 : 0.6,
           ),
           boxShadow: [
             BoxShadow(
-              color: litPads > 0 ? T.op(T.tealBright, .28) : T.blk(.35),
-              blurRadius: litPads > 0 ? 12 : 10,
+              color: chipError
+                  ? const Color(0x4DFB7185)
+                  : litPads > 0
+                      ? T.op(T.tealBright, .36)
+                      : T.blk(.35),
+              blurRadius: litPads > 0 || chipError ? 14 : 10,
               offset: const Offset(0, 4),
             ),
           ],
@@ -776,53 +787,57 @@ class _SixPadEmvChip extends StatelessWidget {
                       final isForged = idx < forgedPads;
                       final isLit = isForged && idx < litPads;
                       final br = radiusFor(idx);
-                      return ClipRRect(
-                        borderRadius: br,
-                        child: SizedBox(
-                          width: cellW,
-                          height: cellH,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              const DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [Color(0xFF0D1522), Color(0xFF070B12)],
-                                  ),
-                                ),
-                              ),
-                              AnimatedOpacity(
-                                duration: const Duration(milliseconds: 220),
-                                opacity: isForged ? 1.0 : 0.0,
-                                child: const DecoratedBox(
+                      return AnimatedScale(
+                        scale: isLit ? 1.05 : 1.0,
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutBack,
+                        child: ClipRRect(
+                          borderRadius: br,
+                          child: SizedBox(
+                            width: cellW,
+                            height: cellH,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                const DecoratedBox(
                                   decoration: BoxDecoration(
                                     gradient: LinearGradient(
                                       begin: Alignment.topLeft,
                                       end: Alignment.bottomRight,
-                                      colors: [Color(0xFFFDE68A), Color(0xFFD4A63A), Color(0xFFF5D77A)],
+                                      colors: [Color(0xFF0D1522), Color(0xFF070B12)],
                                     ),
                                   ),
                                 ),
-                              ),
-                              AnimatedOpacity(
-                                duration: const Duration(milliseconds: 200),
-                                opacity: (chipError || isLit) ? 1.0 : 0.0,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: chipError ? T.red400 : null,
-                                    gradient: chipError
-                                        ? null
-                                        : const LinearGradient(
-                                            begin: Alignment.topLeft,
-                                            end: Alignment.bottomRight,
-                                            colors: [T.tealLight, T.tealBright, T.teal],
-                                          ),
+                                AnimatedOpacity(
+                                  duration: const Duration(milliseconds: 220),
+                                  opacity: isForged ? 1.0 : 0.0,
+                                  child: const DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: [Color(0xFFFDE68A), Color(0xFFD4A63A), Color(0xFFF5D77A)],
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                                AnimatedOpacity(
+                                  duration: const Duration(milliseconds: 180),
+                                  opacity: (chipError || isLit) ? 1.0 : 0.0,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: chipError
+                                            ? const [Color(0xFFFDA4AF), Color(0xFFFB7185)]
+                                            : const [Color(0xFF99F6E4), T.tealMint, T.tealBright],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       );

@@ -107,5 +107,27 @@ void main() {
       expect(cardLogin.account!.virtualCards.first.holderName, 'MARIA SANTOS');
     },
   );
+
+  test(
+    'Fresh AccountManagementConfig defaults to zero wallet balance and zero initial transactions',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      await AccountBackendService.initialize();
+      await AccountBackendService.updateConfig(const AccountManagementConfig());
+
+      final cfg = await AccountBackendService.getConfig();
+      expect(cfg.initialWalletBalance, 0.0);
+
+      final reg = await AccountBackendService.registerAccount(
+        name: 'Zero Start User',
+        email: 'zero@tapat.ph',
+        pin: '246810',
+        cardId: 'CARD_ZERO_01',
+      );
+      expect(reg.success, isTrue);
+      expect(reg.account!.balance, 0.0);
+      expect(reg.account!.transactions, isEmpty);
+    },
+  );
 }
 

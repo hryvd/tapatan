@@ -104,7 +104,7 @@ class _MainShellState extends ConsumerState<MainShell> {
     _unlockArmedViaWallet = false;
     setState(() => _showNfcUnlock = false);
     if (mounted) {
-      showToast(context, 'JCOP4 card armed for 5 minutes');
+      showToast(context, 'Card armed for 5 minutes');
     }
   }
 
@@ -217,9 +217,9 @@ class _MainShellState extends ConsumerState<MainShell> {
               child: HeroMode(
                 enabled: homeHeroEnabled,
                 child: DirectionalSwitcher(
-                  duration: const Duration(milliseconds: 260),
+                  duration: const Duration(milliseconds: 320),
                   direction: _tabDir,
-                  slideOffset: 0.045,
+                  slideOffset: 0.055,
                   disableHeroOnExit: false,
                   child: KeyedSubtree(
                     key: ValueKey('app$_currentIndex'),
@@ -236,9 +236,9 @@ class _MainShellState extends ConsumerState<MainShell> {
               child: IgnorePointer(
                 ignoring: !_showNfcUnlock,
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 280),
-                  reverseDuration: const Duration(milliseconds: 220),
-                  switchInCurve: Curves.easeOutCubic,
+                  duration: const Duration(milliseconds: 340),
+                  reverseDuration: const Duration(milliseconds: 240),
+                  switchInCurve: const Cubic(0.22, 1.0, 0.36, 1.0),
                   switchOutCurve: Curves.easeInCubic,
                   transitionBuilder: (child, anim) => FadeTransition(
                     opacity: anim,
@@ -247,7 +247,10 @@ class _MainShellState extends ConsumerState<MainShell> {
                         begin: const Offset(0, 0.05),
                         end: Offset.zero,
                       ).animate(anim),
-                      child: child,
+                      child: ScaleTransition(
+                        scale: Tween<double>(begin: 0.97, end: 1.0).animate(anim),
+                        child: child,
+                      ),
                     ),
                   ),
                   child: _showNfcUnlock
@@ -276,9 +279,9 @@ class _MainShellState extends ConsumerState<MainShell> {
               child: IgnorePointer(
                 ignoring: !_showNfcOverlay,
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 280),
-                  reverseDuration: const Duration(milliseconds: 220),
-                  switchInCurve: Curves.easeOutCubic,
+                  duration: const Duration(milliseconds: 340),
+                  reverseDuration: const Duration(milliseconds: 240),
+                  switchInCurve: const Cubic(0.22, 1.0, 0.36, 1.0),
                   switchOutCurve: Curves.easeInCubic,
                   transitionBuilder: (child, anim) => FadeTransition(
                     opacity: anim,
@@ -287,7 +290,10 @@ class _MainShellState extends ConsumerState<MainShell> {
                         begin: const Offset(0, 0.05),
                         end: Offset.zero,
                       ).animate(anim),
-                      child: child,
+                      child: ScaleTransition(
+                        scale: Tween<double>(begin: 0.97, end: 1.0).animate(anim),
+                        child: child,
+                      ),
                     ),
                   ),
                   child: _showNfcOverlay

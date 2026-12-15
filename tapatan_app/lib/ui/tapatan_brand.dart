@@ -314,15 +314,16 @@ class _SplashIntroState extends State<SplashIntro>
   bool _finished = false;
   double _lastReveal = -1;
 
-  static const _curveTurn = Cubic(0.22, 1.18, 0.36, 1.0);
+  static const _curveTurn = Cubic(0.22, 1.24, 0.36, 1.0);
   static const _curveSplit = Cubic(0.76, 0.0, 0.24, 1.0);
+  static const _curveEase = Cubic(0.22, 1.0, 0.36, 1.0);
 
   @override
   void initState() {
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2400),
+      duration: const Duration(milliseconds: 2550),
     )
       ..addListener(_handleTick)
       ..addStatusListener((status) {
@@ -342,7 +343,7 @@ class _SplashIntroState extends State<SplashIntro>
 
   void _handleTick() {
     if (_finished || !mounted) return;
-    final splitT = _seg(_ctrl.value, 0.62, 0.96, _curveSplit);
+    final splitT = _seg(_ctrl.value, 0.60, 0.96, _curveSplit);
     if ((splitT - _lastReveal).abs() >= 0.002 || (splitT == 0 && _lastReveal != 0)) {
       _lastReveal = splitT;
       widget.onRevealProgress?.call(splitT);
@@ -383,36 +384,42 @@ class _SplashIntroState extends State<SplashIntro>
                 builder: (_, _) {
                   final t = _ctrl.value;
 
-                  final introFade = _seg(t, 0.00, 0.14, Curves.easeOutCubic);
-                  final introScale = 0.92 + 0.08 * introFade;
-                  final wordSpread = _seg(t, 0.14, 0.34, Curves.easeOutCubic);
+                  final introFade = _seg(t, 0.00, 0.16, _curveEase);
+                  final introScale = 0.90 + 0.10 * introFade;
+                  final wordSpread = _seg(t, 0.16, 0.36, _curveEase);
                   final wordOpacity = (introFade * (1.0 - wordSpread)).clamp(0.0, 1.0);
 
-                  final keyBreathe = _seg(t, 0.14, 0.32, Curves.easeOutCubic);
-                  final keyTurn = _seg(t, 0.30, 0.52, _curveTurn);
+                  final sheenT = _seg(t, 0.08, 0.32, Curves.easeInOut);
+
+                  final keyBreathe = _seg(t, 0.14, 0.32, _curveEase);
+                  final keyTurn = _seg(t, 0.28, 0.52, _curveTurn);
                   final keyAngle = -math.pi / 2.0 * keyTurn;
-                  final keyExit = _seg(t, 0.60, 0.74, Curves.easeInCubic);
+                  final keyExit = _seg(t, 0.58, 0.72, Curves.easeInCubic);
                   final keyOpacity = (introFade * (1.0 - keyExit)).clamp(0.0, 1.0);
-                  final keyScale = (introScale + 0.09 * keyBreathe + 0.14 * keyExit);
+                  final keyScale = (introScale + 0.10 * keyBreathe + 0.16 * keyExit);
                   final toothColor = Color.lerp(
                     Colors.white,
                     T.tealMint,
-                    _seg(t, 0.28, 0.48, Curves.easeOut),
+                    _seg(t, 0.26, 0.46, Curves.easeOut),
                   )!;
 
-                  final auraGrow = _seg(t, 0.22, 0.54, Curves.easeOutCubic);
-                  final auraOpacity = ((0.22 + 0.52 * auraGrow) * (1.0 - keyExit)).clamp(0.0, 1.0);
+                  final shock1T = _seg(t, 0.32, 0.64, Curves.easeOutCubic);
+                  final shock2T = _seg(t, 0.40, 0.72, Curves.easeOutCubic);
 
-                  final beamGrow = _seg(t, 0.46, 0.68, Curves.easeOutCubic);
+                  final auraGrow = _seg(t, 0.18, 0.56, _curveEase);
+                  final auraOpacity = ((0.24 + 0.56 * auraGrow) * (1.0 - keyExit)).clamp(0.0, 1.0);
+
+                  final beamGrow = _seg(t, 0.44, 0.68, _curveEase);
                   final beamFade = 1.0 - _seg(t, 0.62, 0.78, Curves.easeInCubic);
                   final beamAlpha = (beamGrow > 0 ? beamFade : 0.0).clamp(0.0, 1.0);
 
-                  final splitT = _seg(t, 0.62, 0.96, _curveSplit);
-                  final seamGlow = (_seg(t, 0.46, 0.62, Curves.easeOut) *
-                          (1.0 - _seg(t, 0.76, 0.96, Curves.easeIn)))
+                  final splitT = _seg(t, 0.60, 0.96, _curveSplit);
+                  final seamGlow = (_seg(t, 0.44, 0.62, Curves.easeOut) *
+                          (1.0 - _seg(t, 0.74, 0.96, Curves.easeIn)))
                       .clamp(0.0, 1.0);
 
-                  final captionOpacity = (introFade * (1.0 - _seg(t, 0.58, 0.72, Curves.easeIn))).clamp(0.0, 1.0);
+                  final captionOpacity =
+                      (introFade * (1.0 - _seg(t, 0.56, 0.70, Curves.easeIn))).clamp(0.0, 1.0);
 
                   final leftX = -leftBaseW * 1.04 * splitT;
                   final rightX = (w - rightBaseW) + (rightBaseW * 1.04 * splitT);
@@ -420,20 +427,26 @@ class _SplashIntroState extends State<SplashIntro>
                   return Stack(
                     fit: StackFit.expand,
                     children: [
-                      // Left obsidian vault shutter
+                      // Left anodized obsidian vault shutter
                       Positioned(
                         top: 0,
                         bottom: 0,
                         left: leftX,
                         width: leftBaseW,
                         child: DecoratedBox(
-                          decoration: const BoxDecoration(color: T.obsidian),
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [Color(0xFF0E1828), T.obsidian, Color(0xFF04070D)],
+                            ),
+                          ),
                           child: Align(
                             alignment: Alignment.centerRight,
                             child: Opacity(
                               opacity: seamGlow,
                               child: Container(
-                                width: 2.5,
+                                width: 3.0,
                                 decoration: BoxDecoration(
                                   gradient: const LinearGradient(
                                     begin: Alignment.topCenter,
@@ -442,9 +455,9 @@ class _SplashIntroState extends State<SplashIntro>
                                   ),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: T.op(T.tealMint, .65),
-                                      blurRadius: 12,
-                                      spreadRadius: 1,
+                                      color: T.op(T.tealMint, .78),
+                                      blurRadius: 16,
+                                      spreadRadius: 1.5,
                                     ),
                                   ],
                                 ),
@@ -454,20 +467,26 @@ class _SplashIntroState extends State<SplashIntro>
                         ),
                       ),
 
-                      // Right obsidian vault shutter
+                      // Right anodized obsidian vault shutter
                       Positioned(
                         top: 0,
                         bottom: 0,
                         left: rightX,
                         width: rightBaseW,
                         child: DecoratedBox(
-                          decoration: const BoxDecoration(color: T.obsidian),
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topRight,
+                              end: Alignment.bottomLeft,
+                              colors: [Color(0xFF0D1726), T.obsidian, Color(0xFF04070D)],
+                            ),
+                          ),
                           child: Align(
                             alignment: Alignment.centerLeft,
                             child: Opacity(
                               opacity: seamGlow,
                               child: Container(
-                                width: 2.5,
+                                width: 3.0,
                                 decoration: BoxDecoration(
                                   gradient: const LinearGradient(
                                     begin: Alignment.topCenter,
@@ -476,9 +495,9 @@ class _SplashIntroState extends State<SplashIntro>
                                   ),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: T.op(T.skyLight, .65),
-                                      blurRadius: 12,
-                                      spreadRadius: 1,
+                                      color: T.op(T.skyLight, .78),
+                                      blurRadius: 16,
+                                      spreadRadius: 1.5,
                                     ),
                                   ],
                                 ),
@@ -488,22 +507,37 @@ class _SplashIntroState extends State<SplashIntro>
                         ),
                       ),
 
-                      // Ambient teal/sky radial vault glow
+                      // Fine precision orbital compass rings + dual shockwave RF pulses
+                      if (keyOpacity > 0.005)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: CustomPaint(
+                              painter: _SplashOrbitPainter(
+                                progress: t,
+                                ringAlpha: (introFade * (1.0 - keyExit)).clamp(0.0, 1.0),
+                                shock1T: shock1T,
+                                shock2T: shock2T,
+                              ),
+                            ),
+                          ),
+                        ),
+
+                      // Ambient volumetric teal/sky radial aurora glow
                       if (auraOpacity > 0.005)
                         Center(
                           child: Opacity(
                             opacity: auraOpacity,
                             child: Transform.scale(
-                              scale: 0.92 + 0.34 * auraGrow,
+                              scale: 0.90 + 0.42 * auraGrow,
                               child: Container(
-                                width: 320,
-                                height: 320,
+                                width: 340,
+                                height: 340,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   gradient: RadialGradient(
                                     colors: [
-                                      T.op(T.tealBright, .36),
-                                      T.op(T.sky, .18),
+                                      T.op(T.tealBright, .42),
+                                      T.op(T.sky, .22),
                                       Colors.transparent,
                                     ],
                                   ),
@@ -529,60 +563,79 @@ class _SplashIntroState extends State<SplashIntro>
                           ),
                         ),
 
-                      // Center choreographed `tap @ tan` lockup -> rotating @-key
+                      // Center choreographed `tap @ tan` lockup -> rotating @-key + glint sweep
                       if (keyOpacity > 0.005)
                         Center(
                           child: Opacity(
                             opacity: keyOpacity,
                             child: Transform.scale(
                               scale: keyScale,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (wordOpacity > 0.005)
-                                    Opacity(
-                                      opacity: wordOpacity,
-                                      child: Transform.translate(
-                                        offset: Offset(-28.0 * wordSpread, 0),
-                                        child: Text(
-                                          'tap',
-                                          style: T.brand(42, color: Colors.white),
-                                        ),
-                                      ),
-                                    ),
-                                  const SizedBox(width: 2),
-                                  Transform.rotate(
-                                    angle: keyAngle,
-                                    child: TapatanKeyGlyph(
-                                      width: 48,
-                                      height: 78,
-                                      color: Colors.white,
-                                      toothHighlight: toothColor,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 2),
-                                  if (wordOpacity > 0.005)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 24),
-                                      child: Opacity(
+                              child: ShaderMask(
+                                blendMode: BlendMode.srcATop,
+                                shaderCallback: (bounds) {
+                                  final gx = -0.6 + 2.2 * sheenT;
+                                  return LinearGradient(
+                                    begin: Alignment(gx - 0.35, -0.7),
+                                    end: Alignment(gx + 0.35, 0.7),
+                                    colors: [
+                                      Colors.white,
+                                      if (sheenT > 0.02 && sheenT < 0.98)
+                                        T.tealMint
+                                      else
+                                        Colors.white,
+                                      Colors.white,
+                                    ],
+                                    stops: const [0.0, 0.5, 1.0],
+                                  ).createShader(bounds);
+                                },
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (wordOpacity > 0.005)
+                                      Opacity(
                                         opacity: wordOpacity,
                                         child: Transform.translate(
-                                          offset: Offset(28.0 * wordSpread, 0),
+                                          offset: Offset(-30.0 * wordSpread, 0),
                                           child: Text(
-                                            'tan',
+                                            'tap',
                                             style: T.brand(42, color: Colors.white),
                                           ),
                                         ),
                                       ),
+                                    const SizedBox(width: 2),
+                                    Transform.rotate(
+                                      angle: keyAngle,
+                                      child: TapatanKeyGlyph(
+                                        width: 48,
+                                        height: 78,
+                                        color: Colors.white,
+                                        toothHighlight: toothColor,
+                                      ),
                                     ),
-                                ],
+                                    const SizedBox(width: 2),
+                                    if (wordOpacity > 0.005)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 24),
+                                        child: Opacity(
+                                          opacity: wordOpacity,
+                                          child: Transform.translate(
+                                            offset: Offset(30.0 * wordSpread, 0),
+                                            child: Text(
+                                              'tan',
+                                              style: T.brand(42, color: Colors.white),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
 
-                      // Clean mono vault caption
+                      // Minimal clean vault footer caption
                       if (captionOpacity > 0.005)
                         Positioned(
                           bottom: 42,
@@ -592,12 +645,12 @@ class _SplashIntroState extends State<SplashIntro>
                             opacity: captionOpacity,
                             child: Center(
                               child: Text(
-                                'JCOP4 HARDWARE VAULT',
+                                'TAPATAN',
                                 style: T.mono(
                                   10,
-                                  w: T.w600,
-                                  color: T.op(T.skyPale, .52),
-                                  ls: 2.2,
+                                  w: T.w700,
+                                  color: T.op(T.skyPale, .48),
+                                  ls: 3.6,
                                 ),
                               ),
                             ),
@@ -613,6 +666,77 @@ class _SplashIntroState extends State<SplashIntro>
       ),
     );
   }
+}
+
+class _SplashOrbitPainter extends CustomPainter {
+  final double progress;
+  final double ringAlpha;
+  final double shock1T;
+  final double shock2T;
+
+  _SplashOrbitPainter({
+    required this.progress,
+    required this.ringAlpha,
+    required this.shock1T,
+    required this.shock2T,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+
+    if (ringAlpha > 0.01) {
+      final r1Paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8
+        ..color = Colors.white.withValues(alpha: 0.07 * ringAlpha);
+      final r2Paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8
+        ..color = T.tealMint.withValues(alpha: 0.12 * ringAlpha);
+
+      canvas.drawCircle(center, 96.0, r1Paint);
+      canvas.drawCircle(center, 132.0, r2Paint);
+
+      // Orbiting specular arc along inner compass circle
+      final startA = progress * math.pi * 2.2 - 1.2;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: 96.0),
+        startA,
+        0.95,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..strokeCap = StrokeCap.round
+          ..color = T.tealMint.withValues(alpha: 0.45 * ringAlpha),
+      );
+    }
+
+    void drawShock(double st, Color color) {
+      if (st <= 0.001 || st >= 0.999) return;
+      final r = 42.0 + 175.0 * st;
+      final a = (1.0 - st) * 0.55;
+      canvas.drawCircle(
+        center,
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2 * (1.0 - st * 0.5)
+          ..color = color.withValues(alpha: a),
+      );
+    }
+
+    drawShock(shock1T, T.tealMint);
+    drawShock(shock2T, T.skyLight);
+  }
+
+  @override
+  bool shouldRepaint(_SplashOrbitPainter old) =>
+      old.progress != progress ||
+      old.ringAlpha != ringAlpha ||
+      old.shock1T != shock1T ||
+      old.shock2T != shock2T;
 }
 
 class _SplashBeamsPainter extends CustomPainter {
@@ -678,6 +802,18 @@ class _SplashBeamsPainter extends CustomPainter {
     final downCore = Rect.fromLTWH(seamX - coreW / 2 + 2, centerY + 2.0, coreW, downH);
     final downHalo = Rect.fromLTWH(seamX - haloW / 2 + 2, centerY + 2.0, haloW, downH);
     drawBeam(downCore, downHalo, Alignment.topCenter, Alignment.bottomCenter, T.tealPale);
+
+    // Drifting luminous spark motes along the plasma beam seam
+    final motePaint = Paint()..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+    for (var i = 0; i < 6; i++) {
+      final frac = ((i + 1) / 7.0) * extendT;
+      final dir = i.isEven ? -1.0 : 1.0;
+      final y = centerY + dir * (dir < 0 ? upH : downH) * frac;
+      final x = seamX + (dir < 0 ? -2.0 : 2.0) + math.sin(extendT * 6.0 + i) * 6.0;
+      motePaint.color = (i.isEven ? T.tealMint : Colors.white)
+          .withValues(alpha: 0.55 * alpha * (1.0 - frac * 0.4));
+      canvas.drawCircle(Offset(x, y), 2.2 + (i % 3) * 0.8, motePaint);
+    }
   }
 
   @override

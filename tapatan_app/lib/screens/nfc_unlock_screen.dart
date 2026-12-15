@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../services/account_backend_service.dart';
 import '../services/nfc_service.dart';
+import '../ui/card_nfc_scanner.dart';
 import '../ui/tapat_card_3d.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
+import '../utils/error_messages.dart';
 import '../utils/lucide_icons.dart';
 
 /// 2-Step Arm Card flow matching Overlays.tsx (Unlock) + NfcTap UI, backed by
@@ -46,8 +48,7 @@ class NfcUnlockScreen extends StatefulWidget {
 
 enum _UnlockPhase { pin, scan, verify, ok, fail }
 
-class _NfcUnlockScreenState extends State<NfcUnlockScreen>
-    with TickerProviderStateMixin {
+class _NfcUnlockScreenState extends State<NfcUnlockScreen> {
   _UnlockPhase _phase = _UnlockPhase.pin;
   String _pin = '';
   String _pinError = '';
@@ -60,41 +61,18 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
   String _errorMsg = '';
 
   Timer? _timer;
-  late final AnimationController _ringCtrl;
-  late final AnimationController _shakeCtrl;
-  late final AnimationController _countdownCtrl;
 
   static const _apduSteps = [
-    'VERIFY 0x20 · Card PIN ok',
-    'GET CHALLENGE 0x84 · 8B nonce',
-    'INTERNAL AUTHENTICATE 0x88',
-    'STORE DATA 0xE2 · arm token',
+    'Verifying card identity',
+    'Creating secure channel',
+    'Checking hardware signature',
+    'Activating tap-to-pay',
   ];
-
-  @override
-  void initState() {
-    super.initState();
-    _ringCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    )..repeat();
-    _shakeCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 500),
-    );
-    _countdownCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 5),
-    );
-  }
 
   @override
   void dispose() {
     _timer?.cancel();
     NfcService.stopSession();
-    _ringCtrl.dispose();
-    _shakeCtrl.dispose();
-    _countdownCtrl.dispose();
     super.dispose();
   }
 
@@ -176,7 +154,7 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
           tappedCardId != widget.cardId &&
           tappedCardId != 'TAPAT_JCOP4_8821') {
         _enterFailState(
-          'Card mismatch ($tappedCardId) — expected card bound to ${widget.userName}.',
+          'This card does not match ${widget.userName}\'s account.',
         );
         return;
       }
@@ -193,7 +171,9 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
       _runApduStepAnimation();
     } else {
       _enterFailState(
-        (result['error'] as String?) ?? 'Could not read Tapat JCOP4 card.',
+        humanizeError(
+          (result['error'] as String?) ?? 'Could not read your card.',
+        ),
       );
     }
   }
@@ -225,11 +205,9 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
     _timer?.cancel();
     _isScanning = false;
     _retrySecondsLeft = 5;
-    _shakeCtrl.forward(from: 0);
-    _countdownCtrl.forward(from: 0);
     setState(() {
       _phase = _UnlockPhase.fail;
-      _errorMsg = message;
+      _errorMsg = humanizeError(message);
     });
 
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
@@ -245,15 +223,6 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
         setState(() => _retrySecondsLeft--);
       }
     });
-  }
-
-  Future<void> _forceUnlockWithProvisionedCard() async {
-    if (_actionCompleted) return;
-    _actionCompleted = true;
-    _timer?.cancel();
-    await NfcService.stopSession();
-    if (!mounted) return;
-    _runApduStepAnimation();
   }
 
   @override
@@ -314,18 +283,28 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      'Enter your PIN or tap your card. Either one is enough.',
+                      'Enter your PIN on the card chip or tap your card.',
                       textAlign: TextAlign.center,
                       style: T.text(12, color: T.inkMuted),
                     ),
-                    PinDots(n: _pin.length, max: 6),
+                    const SizedBox(height: 10),
                     if (_pinError.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0x1AE11D48),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                         child: Text(
-                          _pinError,
+                          humanizeError(_pinError),
                           textAlign: TextAlign.center,
-                          style: T.text(12, color: T.red500),
+                          style: T.text(
+                            12,
+                            w: T.w600,
+                            color: const Color(0xFFBE123C),
+                          ),
                         ),
                       ),
                     Numpad(
@@ -360,17 +339,23 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
       );
     }
 
-    // Phase scan / verify / ok / fail — v2.0 light frosted APDU stage
+    // Phase scan / verify / ok / fail — card-emanating NFC scanner stage
     final isFail = _phase == _UnlockPhase.fail;
     final isOk = _phase == _UnlockPhase.ok;
-    final tone = isFail ? T.red500 : (isOk ? T.teal : T.skyDeep);
     final headline = isOk
         ? 'Card Armed ✓'
         : isFail
-            ? 'Unauthorized Card'
+            ? 'Card Not Recognized'
             : _phase == _UnlockPhase.verify
-                ? 'Verifying Card & MAC…'
+                ? 'Verifying Your Card…'
                 : 'Tap card to arm';
+    final scanState = switch (_phase) {
+      _UnlockPhase.scan => CardScanState.scanning,
+      _UnlockPhase.verify => CardScanState.verifying,
+      _UnlockPhase.ok => CardScanState.success,
+      _UnlockPhase.fail => CardScanState.retry,
+      _ => CardScanState.idle,
+    };
 
     return Material(
       type: MaterialType.transparency,
@@ -389,8 +374,8 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
                 children: [
                   const SizedBox(height: 16),
                   Text(
-                    'ISO 14443-4 · JCOP4 J3R150',
-                    style: T.mono(11, w: T.w700, color: T.skyDeep, ls: 1.1),
+                    'TAPATAN SMART CARD',
+                    style: T.mono(10.5, w: T.w700, color: T.skyDeep, ls: 1.3),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -399,91 +384,26 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
                     style: T.text(22, w: T.w800),
                   ),
                   Expanded(
-                    child: AnimatedBuilder(
-                      animation: _shakeCtrl,
-                      builder: (_, child) {
-                        final v = _shakeCtrl.value;
-                        final dx = isFail && _shakeCtrl.isAnimating
-                            ? (v < .25
-                                ? -8.0
-                                : v < .5
-                                    ? 8.0
-                                    : v < .75
-                                        ? -6.0
-                                        : 4.0)
-                            : 0.0;
-                        return Transform.translate(
-                            offset: Offset(dx, 0), child: child);
-                      },
-                      child: Center(
-                        child: Stack(
-                          alignment: Alignment.center,
-                          clipBehavior: Clip.none,
-                          children: [
-                            if (!isFail && !isOk)
-                              for (var i = 0; i < 3; i++)
-                                AnimatedBuilder(
-                                  animation: _ringCtrl,
-                                  builder: (_, _) {
-                                    final p =
-                                        ((_ringCtrl.value * 2.4 - i * .8) /
-                                                2.4) %
-                                            1.0;
-                                    final pp = p < 0 ? p + 1 : p;
-                                    final eased = Curves.easeOut.transform(pp);
-                                    return Opacity(
-                                      opacity: (.8 * (1 - eased)).clamp(0, 1),
-                                      child: Transform.scale(
-                                        scale: .4 + 1.2 * eased,
-                                        child: Container(
-                                          width: 208,
-                                          height: 208,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: T.op(tone, .18),
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                            if (isFail)
-                              SizedBox(
-                                width: 224,
-                                height: 224,
-                                child: AnimatedBuilder(
-                                  animation: _countdownCtrl,
-                                  builder: (_, _) => CustomPaint(
-                                    painter: _CountdownRingPainter(
-                                        _countdownCtrl.value),
-                                  ),
-                                ),
-                              ),
-                            AnimatedScale(
-                              scale: isOk ? 1.1 : 1.0,
-                              duration: const Duration(milliseconds: 250),
-                              child: Container(
-                                decoration: const BoxDecoration(
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Glass(
-                                  radius: 64,
-                                  width: 128,
-                                  height: 128,
-                                  child: Icon(
-                                    isOk
-                                        ? LucideIcons.check
-                                        : isFail
-                                            ? LucideIcons.shieldAlert
-                                            : LucideIcons.nfc,
-                                    size: 56,
-                                    color: tone,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                    child: Center(
+                      child: CardNfcScanStage(
+                        state: scanState,
+                        handle: widget.userHandle?.isNotEmpty == true
+                            ? widget.userHandle!
+                            : handle,
+                        holder: widget.userName.isNotEmpty
+                            ? widget.userName.toUpperCase()
+                            : null,
+                        retrySecondsLeft: _retrySecondsLeft,
+                        statusLabel: isFail
+                            ? (_errorMsg.isNotEmpty
+                                ? _errorMsg
+                                : 'Hold your linked card steady against the phone.')
+                            : isOk
+                                ? 'Ready for tap payments'
+                                : _phase == _UnlockPhase.verify
+                                    ? 'Establishing encrypted session…'
+                                    : 'Hold your card against the back of your phone',
+                        onTapCard: isFail ? _startScan : null,
                       ),
                     ),
                   ),
@@ -518,29 +438,29 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
                 for (var i = 0; i < _apduSteps.length; i++)
                   Padding(
                     padding: EdgeInsets.only(top: i == 0 ? 0 : 6),
-                    child: DefaultTextStyle(
-                      style: T.mono(
-                        11.5,
-                        color: i < _apduStep
-                            ? T.teal
-                            : i == _apduStep
-                                ? T.skyDeep
-                                : T.inkFaint,
-                      ),
-                      child: Row(
-                        children: [
-                          i < _apduStep
-                              ? const Icon(LucideIcons.check,
-                                  size: 14, color: T.teal)
-                              : const SizedBox(
-                                  width: 14, child: Center(child: Text('›'))),
-                          const SizedBox(width: 8),
-                          Expanded(child: Text(_apduSteps[i])),
-                          if (i < _apduStep)
-                            Text('9000',
-                                style: T.mono(11.5, color: T.tealPressed)),
-                        ],
-                      ),
+                    child: Row(
+                      children: [
+                        i < _apduStep
+                            ? const Icon(LucideIcons.check,
+                                size: 14, color: T.teal)
+                            : const SizedBox(
+                                width: 14, child: Center(child: Text('›'))),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _apduSteps[i],
+                            style: T.text(
+                              12,
+                              w: i < _apduStep ? T.w700 : T.w500,
+                              color: i < _apduStep
+                                  ? T.teal
+                                  : i == _apduStep
+                                      ? T.skyDeep
+                                      : T.inkFaint,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],
@@ -561,32 +481,16 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
     if (isFail) {
       return Column(
         children: [
-          Text(
-            _errorMsg.isNotEmpty
-                ? _errorMsg
-                : 'SW 0x6982 · SECURITY_STATUS_NOT_SATISFIED',
-            textAlign: TextAlign.center,
-            style: T.mono(11.5, color: T.red500),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Auto-rescanning in ${_retrySecondsLeft}s…',
-            style: T.text(12, color: T.inkMuted),
-          ),
-          const SizedBox(height: 12),
           Btn.text(
-            'Retry Now (${_retrySecondsLeft}s)',
+            _retrySecondsLeft > 0
+                ? 'Try Again (${_retrySecondsLeft}s)'
+                : 'Try Again',
             variant: BtnVariant.glass,
             width: double.infinity,
             onTap: _startScan,
           ),
-          const SizedBox(height: 8),
-          Btn.text(
-            'Arm via Provisioned JCOP4 Card',
-            variant: BtnVariant.primary,
-            width: double.infinity,
-            onTap: _forceUnlockWithProvisionedCard,
-          ),
+          const SizedBox(height: 10),
+          LinkText('Cancel', onTap: widget.onBack),
         ],
       );
     }
@@ -595,56 +499,16 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen>
     return Column(
       children: [
         Text(
-          'Hold your tap@tan JCOP4 card to the back of your phone',
+          'Automatic NFC scanning is active',
           textAlign: TextAlign.center,
-          style: T.text(13, color: T.inkMuted),
-        ),
-        const SizedBox(height: 12),
-        Btn.text(
-          'Arm via Provisioned JCOP4 Card',
-          variant: BtnVariant.glass,
-          width: double.infinity,
-          onTap: _forceUnlockWithProvisionedCard,
+          style: T.text(12.5, color: T.inkMuted),
         ),
         const SizedBox(height: 10),
         LinkText(
-          'Proximity-bound · Single-Tap Locked · Cancel',
+          'Single-tap protection · Cancel',
           onTap: widget.onBack,
         ),
       ],
     );
   }
-}
-
-class _CountdownRingPainter extends CustomPainter {
-  final double progress;
-  _CountdownRingPainter(this.progress);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final radius = size.width * .45;
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = size.width * .03
-        ..color = T.inkOp(.1),
-    );
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
-      -1.5708,
-      6.2832 * (1 - progress),
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = size.width * .03
-        ..strokeCap = StrokeCap.round
-        ..color = T.amber500,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_CountdownRingPainter old) => old.progress != progress;
 }

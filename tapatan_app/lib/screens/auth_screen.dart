@@ -9,13 +9,14 @@ import '../providers/user_provider.dart';
 import '../services/account_backend_service.dart';
 import '../services/card_wallet_protocol.dart';
 import '../services/nfc_service.dart';
+import '../ui/card_nfc_scanner.dart';
 import '../ui/motion.dart';
 import '../ui/tapatan_brand.dart';
 import '../ui/tapat_card_3d.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
+import '../utils/error_messages.dart';
 import '../utils/lucide_icons.dart';
-import '../widgets/account_backend_settings_sheet.dart';
 import 'camera_capture_overlay.dart';
 import 'face_liveness_screen.dart';
 
@@ -167,16 +168,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
   bool get _hasRememberedAccount =>
       _savedAccounts.isNotEmpty || _emailController.text.trim().isNotEmpty;
-
-  Future<void> _refreshAccountsAndConfig() async {
-    final cfg = await AccountBackendService.getConfig();
-    final saved = await AccountBackendService.listSavedAccounts();
-    if (!mounted) return;
-    setState(() {
-      _accountConfig = cfg;
-      _savedAccounts = saved;
-    });
-  }
 
   void _openPreferredSignIn() {
     if (_hasRememberedAccount) {
@@ -330,14 +321,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       context,
       msg,
       isError: isError,
-      duration: Duration(milliseconds: isError ? 3200 : 2200),
+      duration: Duration(milliseconds: isError ? 3400 : 2200),
     );
-  }
-
-  Future<void> _openBackendSettings() async {
-    _pauseBackgroundNfcForManualTyping();
-    await AccountBackendSettingsSheet.show(context);
-    await _refreshAccountsAndConfig();
   }
 
   void _onSplashComplete() {
@@ -446,11 +431,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         setState(() {
           _nfcTapping = false;
           _nfcCompleted = false;
-          _nfcErrorNote =
-              (res['error'] as String?) ??
-              'This JCOP4 card has been revoked and cannot sign in.';
+          _nfcErrorNote = humanizeError(
+            (res['error'] as String?) ??
+                'This card has been deactivated and cannot sign in.',
+          );
         });
-        showToast(context, _nfcErrorNote!);
+        showToast(context, _nfcErrorNote!, isError: true);
         return;
       }
       if (res['success'] == true) {
@@ -474,13 +460,15 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         }
 
         if (!authRes.success || authRes.account == null) {
-          final errMsg = authRes.error ?? 'Card is not linked to an account.';
+          final errMsg = humanizeError(
+            authRes.error ?? 'Card is not linked to an account.',
+          );
           setState(() {
             _nfcTapping = false;
             _nfcErrorNote = errMsg;
           });
           if (userInitiated) {
-            _showSnack('$errMsg Re-scanning in 5s...', isError: true);
+            _showSnack(errMsg, isError: true);
           }
           _start5SecRetryTimer(() {
             if (mounted &&
@@ -505,9 +493,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           setState(() {
             _nfcTapping = false;
             _nfcCompleted = false;
-            _nfcErrorNote = 'This JCOP4 card is marked REVOKED on chip.';
+            _nfcErrorNote = 'This card has been deactivated.';
           });
-          showToast(context, _nfcErrorNote!);
+          showToast(context, _nfcErrorNote!, isError: true);
           return;
         }
         final isArmedOnChip = walletRecord?.isActiveNow() ?? false;
@@ -527,16 +515,16 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         }
         _navigateToMain();
       } else {
-        final errMsg =
-            (res['error'] as String?) ?? 'NFC Card recognition failed.';
-        final lower = errMsg.toLowerCase();
+        final rawErr = (res['error'] as String?) ?? 'Could not read card.';
+        final errMsg = humanizeError(rawErr);
+        final lower = rawErr.toLowerCase();
         final hardwareUnavailable = lower.contains('unavailable') ||
             lower.contains('disabled') ||
             lower.contains('not supported');
         setState(() {
           _nfcTapping = false;
           _nfcErrorNote = hardwareUnavailable
-              ? 'NFC reader unavailable · Use 6-digit PIN or tap to retry'
+              ? 'NFC is turned off · Use 6-digit PIN or tap to retry'
               : errMsg;
         });
         if (hardwareUnavailable) {
@@ -545,7 +533,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           }
         } else {
           if (userInitiated) {
-            _showSnack('$errMsg Re-scanning in 5s...', isError: true);
+            _showSnack(errMsg, isError: true);
           }
           _start5SecRetryTimer(() {
             if (mounted &&
@@ -561,13 +549,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       if (!mounted || sessionGen != _nfcSessionGen || !_isNfcSignInView) {
         return;
       }
-      final errMsg = 'NFC error: $e';
+      final errMsg = humanizeError(e.toString());
       setState(() {
         _nfcTapping = false;
         _nfcErrorNote = errMsg;
       });
       if (userInitiated) {
-        _showSnack('$errMsg. Re-scanning in 5s...', isError: true);
+        _showSnack(errMsg, isError: true);
       }
       _start5SecRetryTimer(() {
         if (mounted &&
@@ -775,7 +763,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         email,
         name: name,
         handle: handle,
-        balance: 5000.0,
+        balance: 0.0,
       );
 
       if (!mounted ||
@@ -817,14 +805,15 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       } else {
         final rawErr = (res['error'] as String?) ?? 'Card recognition failed.';
         final lower = rawErr.toLowerCase();
+        final cleanErr = humanizeError(rawErr);
         final hardwareUnavailable = lower.contains('unavailable') ||
             lower.contains('disabled') ||
             lower.contains('not supported');
         setState(() => _cardStep = 'error');
         if (hardwareUnavailable) {
-          _showSnack(rawErr, isError: true);
+          _showSnack(cleanErr, isError: true);
         } else {
-          _showSnack('$rawErr Re-scanning in 5s...', isError: true);
+          _showSnack(cleanErr, isError: true);
           _start5SecRetryTimer(() {
             if (mounted &&
                 _view == AuthView.registerCard &&
@@ -838,7 +827,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     } catch (e) {
       if (!mounted) return;
       setState(() => _cardStep = 'error');
-      _showSnack('Error: $e. Re-scanning in 5s...', isError: true);
+      _showSnack(humanizeError(e.toString()), isError: true);
       _start5SecRetryTimer(() {
         if (mounted &&
             _view == AuthView.registerCard &&
@@ -895,13 +884,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   )
                 : const SizedBox.shrink(),
           ),
-        ),
-        const SizedBox(width: 8),
-        GlassIconBtn(
-          icon: LucideIcons.settings,
-          size: 36,
-          iconSize: 16,
-          onTap: _openBackendSettings,
         ),
       ],
     );
@@ -1426,10 +1408,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                               _isLoading
                                   ? 'Unlocking wallet...'
                                   : _nfcTapping
-                                      ? 'Listening for JCOP4 card tap...'
+                                      ? 'Hold your card near the phone...'
                                       : _retrySecondsLeft > 0
-                                          ? 'Re-scanning in ${_retrySecondsLeft}s · Tap to retry'
-                                          : (_nfcErrorNote ?? 'Tap to sign in'),
+                                          ? 'Scanning again in ${_retrySecondsLeft}s · Tap to retry'
+                                          : (_nfcErrorNote ?? 'Tap card or enter PIN to sign in'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: T.text(12.5, w: T.w600, color: T.ink),
@@ -1441,7 +1423,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                       ),
                     ),
                   ),
-                    PinDots(n: pinLen, max: 6),
+                  const SizedBox(height: 6),
                   ],
                 ),
                 Column(
@@ -1556,11 +1538,11 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                       const SizedBox(height: 2),
                       Text(
                         _nfcTapping
-                            ? 'Scanning JCOP4 card...'
+                            ? 'Scanning your card...'
                             : _retrySecondsLeft > 0
-                                ? 'Retrying in ${_retrySecondsLeft}s...'
+                                ? 'Scanning again in ${_retrySecondsLeft}s...'
                                 : (_nfcErrorNote ??
-                                    'Passive NFC listener active'),
+                                    'Hold card near the back of your phone'),
                         style: T.text(11.5, color: T.inkSubtle),
                       ),
                     ],
@@ -1686,7 +1668,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   ),
                 ],
               ),
-              PinDots(n: pinLen, max: 6),
+              const SizedBox(height: 10),
               if (_showLoginNumpad)
                 Numpad(
                   value: _pinController.text,
@@ -2219,11 +2201,11 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           const SizedBox(height: 4),
           Text(
             _pinConfirmPhase
-                ? 'Tap all 6 gold contacts again to verify your PIN.'
-                : 'Each digit welds one contact pad onto your JCOP4 OwnerPIN.',
+                ? 'Tap all 6 gold contacts on the card again to confirm.'
+                : 'Each digit lights one gold contact pad on your card.',
             style: T.text(12, color: T.inkSubtle),
           ),
-          PinDots(n: activePin.length, max: 6),
+          const SizedBox(height: 10),
           Numpad(
             value: activePin,
             max: 6,
@@ -2353,18 +2335,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           disabled: !kycDone,
           onConfirm: _advanceToBindStep,
         ),
-        if (!kycDone) ...[
-          const SizedBox(height: 14),
-          Center(
-            child: LinkText(
-              'Device without camera? Complete Step 2 for emulator test',
-              onTap: () => setState(() {
-                _capturedIdPath ??= 'emulator_verified_id';
-                _faceVerified = true;
-              }),
-            ),
-          ),
-        ],
       ],
     );
   }
@@ -2373,6 +2343,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
   Widget _buildRegisterCardView() {
     final holderName = _nameController.text.trim();
+    final scanState = switch (_cardStep) {
+      'scanning' => CardScanState.scanning,
+      'success' => CardScanState.success,
+      'error' => CardScanState.retry,
+      _ => CardScanState.idle,
+    };
     return ListView(
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 36),
@@ -2382,64 +2358,65 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         ),
         const SizedBox(height: 12),
         _buildForgeStepBar(),
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
         Glass(
           kind: GlassKind.strong,
-          padding: const EdgeInsets.all(22),
+          padding: const EdgeInsets.all(20),
           child: Column(
             children: [
-              TapatCard3D(
-                heroTag: _showingSplash ? null : kHeroCardTag,
-                compact: true,
+              CardNfcScanStage(
+                state: scanState,
                 handle: _effectiveHandle,
                 holder: holderName.isNotEmpty
                     ? holderName.toUpperCase()
                     : 'NEW CARDHOLDER',
-                forgedPads: 6,
                 litPads: 6,
-                nfcActive: _cardStep == 'scanning' || _cardStep == 'success',
-                armed: _cardStep == 'success',
-                chipError: _cardStep == 'error',
-                badge: _cardStep == 'success' ? 'PROVISIONED' : 'PROVISIONING',
+                compact: true,
+                maxCardWidth: 258,
+                badge: _cardStep == 'success' ? 'CARD BOUND' : 'TAP TO BIND',
+                retrySecondsLeft: _retrySecondsLeft,
+                onTapCard: () => _handleCardRegister(simulate: false),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 12),
               Text(
                 _cardStep == 'success'
                     ? 'Account Saved & Card Bound'
                     : _cardStep == 'scanning'
-                        ? 'Hold JCOP4 Card Steady...'
-                        : 'Bind your JCOP4 card',
+                        ? 'Hold Card Steady...'
+                        : 'Link your tap@tan card',
                 style: T.text(18, w: T.w800),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 6),
               Text(
                 _cardStep == 'success'
-                    ? 'Turing Composition identity written for $holderName. Entering tap@tan...'
+                    ? 'Your card is now linked to ${holderName.isEmpty ? 'your account' : holderName}. Entering tap@tan...'
                     : _retrySecondsLeft > 0
-                        ? 'Recognition failed — auto re-scanning in ${_retrySecondsLeft}s...'
-                        : 'Writes ${holderName.isEmpty ? 'your' : '$holderName\'s'} encrypted identity to AID F07461706174616E0101 and binds the hardware UID.',
+                        ? 'Hold your card flat against the back of your phone.'
+                        : 'Secures ${holderName.isEmpty ? 'your' : '$holderName\'s'} identity directly inside the encrypted chip.',
                 style: T.text(
                   12.5,
-                  color: _cardStep == 'error' ? T.red500 : T.inkMuted,
+                  color: _cardStep == 'error'
+                      ? const Color(0xFFBE123C)
+                      : T.inkMuted,
                   height: 1.4,
                 ),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               Btn.text(
                 _cardStep == 'scanning'
-                    ? 'Scanning JCOP4 Card...'
+                    ? 'Scanning Card...'
                     : _retrySecondsLeft > 0
-                        ? 'Tap to Retry Now (${_retrySecondsLeft}s)'
-                        : 'Tap & Bind JCOP4 Smart Card',
+                        ? 'Try Again (${_retrySecondsLeft}s)'
+                        : 'Tap & Link Smart Card',
                 width: double.infinity,
                 disabled: _cardStep == 'scanning' || _cardStep == 'success',
                 onTap: () => _handleCardRegister(simulate: false),
               ),
               const SizedBox(height: 10),
               Btn.text(
-                'Create Account Without Card (Bind Later)',
+                'Set up card later',
                 variant: BtnVariant.glass,
                 width: double.infinity,
                 disabled: _cardStep == 'scanning' || _cardStep == 'success',

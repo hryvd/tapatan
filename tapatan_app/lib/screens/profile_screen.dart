@@ -5,11 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/user_provider.dart';
 import '../services/account_backend_service.dart';
 import '../services/nfc_service.dart';
+import '../ui/card_nfc_scanner.dart';
 import '../ui/chip_wallet_sheet.dart';
+import '../ui/motion.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
+import '../utils/error_messages.dart';
 import '../utils/lucide_icons.dart';
-import '../widgets/account_backend_settings_sheet.dart';
 import 'security_info_screen.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -96,12 +98,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               maxLength: 6,
             ),
             if (err != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0x1AE11D48),
+                  borderRadius: BorderRadius.circular(12),
+                ),
                 child: Text(
-                  err!,
+                  humanizeError(err!),
                   textAlign: TextAlign.center,
-                  style: T.text(12, color: T.red500),
+                  style: T.text(12, w: T.w600, color: const Color(0xFFBE123C)),
                 ),
               ),
             Btn.text(
@@ -144,91 +151,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
-  void _openCardSecuritySheet(UserState user) {
-    const rows = [
-      ('SELECT', '0xA4', 'Select applet by AID'),
-      ('VERIFY', '0x20', 'Card PIN check'),
-      ('GET CHALLENGE', '0x84', '8-byte nonce'),
-      ('INTERNAL AUTH', '0x88', 'Turing MAC response'),
-      ('STORE DATA', '0xE2', 'Write identity / token'),
-    ];
+  void _openSettingsSheet(UserState user) {
     showAppSheet(
       context,
-      title: 'JCOP4 Applet Security',
+      title: 'Settings',
       tall: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('APPLET AID', style: T.label.copyWith(color: T.inkSubtle)),
-          const SizedBox(height: 2),
-          Text(
-            'F07461706174616E0101',
-            style: T.mono(15, w: T.w700, color: T.skyDeep),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text('CARD CONTROLS', style: T.label.copyWith(color: T.inkSubtle)),
           ),
-          const SizedBox(height: 14),
-          Text('TURING 2-TAPE CIPHER',
-              style: T.label.copyWith(color: T.inkSubtle)),
-          const SizedBox(height: 6),
-          Glass(
-            kind: GlassKind.tint,
-            radius: 20,
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('TAPE A (key)   ▒▓░▒█▓░░▒▓█', style: T.mono(11)),
-                const SizedBox(height: 2),
-                Text('TAPE B (data)  ░▒█▓▒░▓█░▒▓', style: T.mono(11)),
-                const SizedBox(height: 4),
-                Text(
-                  'HEAD ► δ(q,a,b) → MAC[8]',
-                  style: T.mono(11, w: T.w700, color: T.teal),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text('ISO-7816 APDU TABLE',
-              style: T.label.copyWith(color: T.inkSubtle)),
-          const SizedBox(height: 6),
-          Glass(
-            radius: 20,
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                for (var i = 0; i < rows.length; i++) ...[
-                  if (i > 0)
-                    const Divider(height: 1, thickness: 1, color: T.divider),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 11),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 48,
-                          child: Text(
-                            rows[i].$2,
-                            style: T.mono(12, w: T.w700, color: T.teal),
-                          ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            rows[i].$1,
-                            style: T.text(12, w: T.w700),
-                          ),
-                        ),
-                        Text(
-                          rows[i].$3,
-                          style: T.text(11, color: T.inkMuted),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
           Consumer(
             builder: (ctx, sheetRef, _) {
               final current = sheetRef.watch(userProvider);
@@ -250,7 +184,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Lock card back to IDLE immediately after 1 POS tap',
+                            'Automatically lock your card right after one payment tap',
                             style: T.text(11, color: T.inkSub),
                           ),
                         ],
@@ -270,62 +204,107 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               );
             },
           ),
-          const SizedBox(height: 10),
-          Btn(
-            variant: BtnVariant.glass,
-            width: double.infinity,
-            onTap: () async {
-              showToast(context, 'Hold JCOP4 card to inspect chip wallet…');
-              final res = await NfcService.inspectCardWallet();
-              if (!mounted) return;
-              if (res['success'] == true) {
-                final navCtx = Navigator.of(context).context;
-                Navigator.pop(context);
-                if (!navCtx.mounted) return;
-                await showChipWalletInspectorSheet(navCtx, res);
-              } else {
-                showToast(
-                  context,
-                  (res['error'] as String?) ??
-                      'Could not read JCOP4 chip wallet',
-                );
-              }
-            },
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
+          const SizedBox(height: 14),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text('SECURITY & ACCOUNT', style: T.label.copyWith(color: T.inkSubtle)),
+          ),
+          Glass(
+            radius: 22,
+            padding: EdgeInsets.zero,
+            child: Column(
               children: [
-                Icon(LucideIcons.cpu, size: 16, color: T.teal),
-                SizedBox(width: 8),
-                Text('Inspect Chip Wallet'),
+                _SettingsTile(
+                  icon: LucideIcons.shieldCheckAlt,
+                  title: 'Security & Protection',
+                  subtitle: 'How tap@tan protects your card and wallet',
+                  bg: T.tealPale,
+                  fg: T.teal,
+                  onTap: () {
+                    Navigator.pop(context);
+                    if (widget.onOpenSecurity != null) {
+                      widget.onOpenSecurity!();
+                    } else {
+                      Navigator.of(context).push(
+                        SlideRevealPageRoute(
+                          builder: (_) => const SecurityInfoScreen(),
+                        ),
+                      );
+                    }
+                  },
+                ),
+                const Divider(height: 1, thickness: 1, color: T.divider),
+                _SettingsTile(
+                  icon: LucideIcons.lockKeyhole,
+                  title: 'Change 6-digit PIN',
+                  subtitle: 'Update your sign-in and card payment PIN',
+                  bg: T.skyPale,
+                  fg: T.skyDeep,
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openPinModal(user);
+                  },
+                ),
+                const Divider(height: 1, thickness: 1, color: T.divider),
+                _SettingsTile(
+                  icon: LucideIcons.refreshCw,
+                  title: 'Re-sync Smart Card',
+                  subtitle: 'Refresh account data on your physical card',
+                  bg: T.cyanPale,
+                  fg: T.cyan600,
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openResyncCardSheet(user);
+                  },
+                ),
+                const Divider(height: 1, thickness: 1, color: T.divider),
+                _SettingsTile(
+                  icon: LucideIcons.cpu,
+                  title: 'Inspect Card Details',
+                  subtitle: 'View live card wallet sync state',
+                  bg: T.bluePale,
+                  fg: T.blueText,
+                  onTap: () async {
+                    showToast(context, 'Hold your card to inspect details…');
+                    final res = await NfcService.inspectCardWallet();
+                    if (!mounted) return;
+                    if (res['success'] == true) {
+                      final navCtx = Navigator.of(context).context;
+                      Navigator.pop(context);
+                      if (!navCtx.mounted) return;
+                      await showChipWalletInspectorSheet(navCtx, res);
+                    } else {
+                      showToast(
+                        context,
+                        (res['error'] as String?) ??
+                            'Could not read your card.',
+                        isError: true,
+                      );
+                    }
+                  },
+                ),
+                const Divider(height: 1, thickness: 1, color: T.divider),
+                _SettingsTile(
+                  icon: LucideIcons.shieldAlert,
+                  title: 'Report Lost Card',
+                  subtitle: 'Immediately block card payments',
+                  bg: const Color(0x1AE11D48),
+                  fg: const Color(0xFFBE123C),
+                  titleColor: const Color(0xFFBE123C),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openRevokeSheet();
+                  },
+                ),
               ],
             ),
           ),
-          const SizedBox(height: 10),
-          Btn.text(
-            'Change 6-digit PIN',
-            width: double.infinity,
-            onTap: () {
-              Navigator.pop(context);
-              _openPinModal(user);
-            },
-          ),
-          const SizedBox(height: 10),
-          Btn.text(
-            'Open thesis security metrics →',
-            variant: BtnVariant.glass,
-            width: double.infinity,
-            onTap: () {
-              Navigator.pop(context);
-              if (widget.onOpenSecurity != null) {
-                widget.onOpenSecurity!();
-              } else {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const SecurityInfoScreen(),
-                  ),
-                );
-              }
-            },
+          const SizedBox(height: 18),
+          Center(
+            child: Text(
+              'tap@tan · Version 3.0',
+              style: T.text(11.5, color: T.inkFaint),
+            ),
           ),
         ],
       ),
@@ -333,56 +312,34 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   void _openResyncCardSheet(UserState user) {
-    var scanning = false;
-    var status = 'Hold your JCOP4 card steady against the NFC antenna.';
+    var scanState = CardScanState.idle;
+    var status = 'Hold your smart card against the back of your phone.';
     showAppSheet(
       context,
-      title: 'Re-sync JCOP4 Card',
+      title: 'Re-sync Smart Card',
       child: StatefulBuilder(
         builder: (ctx, setModal) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Glass(
-              kind: GlassKind.tint,
-              radius: 20,
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: T.skyPale,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: const Icon(LucideIcons.nfc,
-                        color: T.skyDeep, size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Provision & Unlock',
-                            style: T.text(14, w: T.w800)),
-                        const SizedBox(height: 2),
-                        Text(status,
-                            style: T.text(12, color: T.inkSub)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+            CardNfcScanStage(
+              state: scanState,
+              handle: user.displayHandle,
+              holder: user.name.isNotEmpty ? user.name.toUpperCase() : null,
+              compact: true,
+              maxCardWidth: 244,
+              statusLabel: status,
             ),
             const SizedBox(height: 14),
             Btn.text(
-              scanning ? 'Waiting for card...' : 'Tap Card to Re-sync',
+              scanState == CardScanState.scanning
+                  ? 'Waiting for card...'
+                  : 'Tap Card to Re-sync',
               width: double.infinity,
-              disabled: scanning,
+              disabled: scanState == CardScanState.scanning,
               onTap: () async {
                 setModal(() {
-                  scanning = true;
-                  status = 'Scanning ISO 14443-A field...';
+                  scanState = CardScanState.scanning;
+                  status = 'Hold your card steady against the phone…';
                 });
                 final targetId = user.cardId.isNotEmpty
                     ? user.cardId
@@ -409,13 +366,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   if (!ctx.mounted) return;
                   Navigator.pop(ctx);
                   if (mounted) {
-                    showToast(context, 'Card provisioned & synced');
+                    showToast(context, 'Card synced successfully');
                   }
                 } else {
                   setModal(() {
-                    scanning = false;
-                    status = (res['error'] as String?) ??
-                        'NFC tap failed — hold closer or try again.';
+                    scanState = CardScanState.retry;
+                    status = humanizeError(
+                      (res['error'] as String?) ??
+                          'Could not sync card. Hold closer and try again.',
+                    );
                   });
                 }
               },
@@ -423,7 +382,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             if (user.cardRevoked) ...[
               const SizedBox(height: 10),
               Btn.text(
-                'Clear Revocation (Software Restore)',
+                'Restore Card Access',
                 variant: BtnVariant.glass,
                 width: double.infinity,
                 onTap: () async {
@@ -494,47 +453,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final displayEmail =
         user.email.trim().isNotEmpty ? user.email.trim() : 'member@tapat.ph';
 
-    final rows = [
-      (
-        icon: LucideIcons.shieldCheckAlt,
-        label: 'Card security',
-        bg: T.tealPale,
-        fg: T.teal,
-        onTap: () => _openCardSecuritySheet(user),
-      ),
-      (
-        icon: LucideIcons.sparkles,
-        label: 'Thesis security metrics',
-        bg: T.skyPale,
-        fg: T.skyDeep,
-        onTap: () {
-          if (widget.onOpenSecurity != null) {
-            widget.onOpenSecurity!();
-          } else {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => const SecurityInfoScreen(),
-              ),
-            );
-          }
-        },
-      ),
-      (
-        icon: LucideIcons.server,
-        label: 'Account settings',
-        bg: T.cyanPale,
-        fg: T.cyan600,
-        onTap: () => AccountBackendSettingsSheet.show(context),
-      ),
-      (
-        icon: LucideIcons.refreshCw,
-        label: 'Re-sync card',
-        bg: T.bluePale,
-        fg: T.blueText,
-        onTap: () => _openResyncCardSheet(user),
-      ),
-    ];
-
     return ListView(
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(20, 10, 20, T.navBottomPad),
@@ -595,21 +513,78 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Glass(
+                  radius: 22,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('CARD STATUS', style: T.label.copyWith(color: T.inkSubtle)),
+                      const SizedBox(height: 4),
+                      Text(
+                        user.cardRevoked
+                            ? 'Blocked'
+                            : user.cardArmed
+                                ? 'Armed & Ready'
+                                : 'Protected',
+                        style: T.text(
+                          14,
+                          w: T.w800,
+                          color: user.cardRevoked
+                              ? const Color(0xFFBE123C)
+                              : user.cardArmed
+                                  ? T.teal
+                                  : T.ink,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: PressScale(
+                  onTap: () => widget.onNavigate?.call('cards'),
+                  child: Glass(
+                    radius: 22,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('WALLET', style: T.label.copyWith(color: T.inkSubtle)),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${user.virtualCards.length} ${user.virtualCards.length == 1 ? 'Card' : 'Cards'}',
+                          style: T.text(14, w: T.w800, color: T.skyDeep),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
         if (user.cardRevoked) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: T.redPale,
+              color: const Color(0x1AE11D48),
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: T.redBorder),
             ),
             child: Row(
               children: [
                 Expanded(
                   child: Text(
-                    'This card is revoked. Payments are blocked until you re-provision.',
-                    style: T.text(12, w: T.w600, color: T.red500),
+                    'Your card is blocked. Tap Restore to link or re-activate.',
+                    style: T.text(12, w: T.w600, color: const Color(0xFFBE123C)),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -619,11 +594,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
-                      color: T.red500,
+                      color: const Color(0xFFBE123C),
                       borderRadius: BorderRadius.circular(99),
                     ),
                     child: Text(
-                      'Re-provision',
+                      'Restore',
                       style: T.text(11, w: T.w700, color: Colors.white),
                     ),
                   ),
@@ -632,76 +607,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
           ),
         ],
-        const SizedBox(height: 18),
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: Text('SECURITY', style: T.label.copyWith(color: T.inkSubtle)),
-        ),
+        const SizedBox(height: 16),
         Glass(
           padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              for (final r in rows) ...[
-                InkWell(
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: r.onTap,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 14),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: r.bg,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Icon(r.icon, color: r.fg, size: 18),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(r.label, style: T.text(13.5, w: T.w700)),
-                        ),
-                        const Icon(LucideIcons.chevronRight,
-                            size: 16, color: T.inkFaint),
-                      ],
-                    ),
-                  ),
-                ),
-                const Divider(height: 1, thickness: 1, color: T.divider),
-              ],
-              InkWell(
-                borderRadius:
-                    const BorderRadius.vertical(bottom: Radius.circular(26)),
-                onTap: _openRevokeSheet,
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: T.redPale,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(LucideIcons.shieldAlert,
-                            color: T.red500, size: 18),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          'Report lost card',
-                          style: T.text(13.5, w: T.w700, color: T.red500),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+          child: _SettingsTile(
+            icon: LucideIcons.settings,
+            title: 'Settings',
+            subtitle: 'Security, PIN, card controls & device sync',
+            bg: T.skyPale,
+            fg: T.skyDeep,
+            onTap: () => _openSettingsSheet(user),
           ),
         ),
         const SizedBox(height: 16),
@@ -724,6 +639,71 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _SettingsTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color bg;
+  final Color fg;
+  final Color? titleColor;
+  final VoidCallback onTap;
+
+  const _SettingsTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.bg,
+    required this.fg,
+    this.titleColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: fg, size: 18),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: T.text(14, w: T.w700, color: titleColor ?? T.ink),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: T.text(11.5, color: T.inkMuted),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Icon(LucideIcons.chevronRight, size: 16, color: T.inkFaint),
+          ],
+        ),
+      ),
     );
   }
 }

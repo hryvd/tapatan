@@ -10,11 +10,13 @@ import '../services/card_wallet_protocol.dart';
 import '../services/nfc_service.dart';
 import '../services/offline_voucher_ledger.dart';
 import '../ui/card_face.dart' as ui_card;
+import '../ui/card_nfc_scanner.dart';
 import '../ui/motion.dart';
 import '../ui/tapatan_brand.dart';
 import '../ui/tapat_card_3d.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
+import '../utils/error_messages.dart';
 import '../utils/lucide_icons.dart';
 import 'security_info_screen.dart';
 
@@ -106,8 +108,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   // ── Quick Action Sheets ───────────────────────────────────────────────────
 
   void _openCashInSheet() {
-    final ctrl = TextEditingController(text: '500');
-    double amt = 500;
+    final ctrl = TextEditingController();
+    double amt = 0;
     showAppSheet(
       context,
       title: 'Cash In',
@@ -184,12 +186,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   void _openSendSheet(UserState user) {
-    final toCtrl = TextEditingController(text: 'Nearby NFC');
-    final amtCtrl = TextEditingController(text: '250');
-    final noteCtrl = TextEditingController(text: 'Lunch');
+    final toCtrl = TextEditingController();
+    final amtCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
     const presets = [100, 250, 500, 1000];
-    const recipients = ['Nearby NFC', '@andres', '@juan'];
-    const notes = ['Lunch', 'Pamasahe', 'Split bill'];
+    final recentHandles = user.transactions
+        .map((t) => t.name.trim())
+        .where((n) => n.startsWith('@') && n != user.displayHandle)
+        .toSet()
+        .take(2)
+        .toList();
+    final recipients = ['Nearby NFC', ...recentHandles];
+    const notes = ['Lunch', 'Fare', 'Split bill'];
 
     showAppSheet(
       context,
@@ -308,7 +316,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               Field(
                 label: 'Or enter @handle / email',
                 controller: toCtrl,
-                hint: '@andres or juan@email.com',
+                hint: 'Recipient @handle or email',
                 onChanged: (_) => setModal(() {}),
               ),
               SingleChildScrollView(
@@ -346,7 +354,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               Field(
                 label: 'Note (optional)',
                 controller: noteCtrl,
-                hint: 'Pamasahe',
+                hint: 'Add a note',
                 onChanged: (_) => setModal(() {}),
               ),
               Glass(
@@ -433,7 +441,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     if (mounted) {
                       showToast(
                         context,
-                        'Loaded ${_peso(n)} ($tptxId) onto JCOP4 card',
+                        'Transfer ready · ${_peso(n)} loaded onto card',
                       );
                     }
                   }
@@ -465,8 +473,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   void _openReceiveSheet(UserState user) {
     var mode = 'set'; // set | open
-    final amtCtrl = TextEditingController(text: '250');
-    final noteCtrl = TextEditingController(text: 'Coffee');
+    final amtCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
     const presets = [100, 250, 500, 1000];
 
     showAppSheet(
@@ -475,9 +483,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: StatefulBuilder(
         builder: (ctx, setModal) {
           final parsedAmt = double.tryParse(amtCtrl.text.trim()) ?? 0;
-          final effectiveAmt = mode == 'open' ? 350.0 : parsedAmt;
+          final effectiveAmt = mode == 'open' ? 0.0 : parsedAmt;
           final effectiveNote =
-              mode == 'open' ? 'Dinner split' : noteCtrl.text.trim();
+              mode == 'open' ? '' : noteCtrl.text.trim();
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -585,7 +593,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 Field(
                   label: 'Note (optional)',
                   controller: noteCtrl,
-                  hint: 'Coffee',
+                  hint: 'Add a note',
                   onChanged: (_) => setModal(() {}),
                 ),
               ] else ...[
@@ -598,27 +606,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     children: [
                       Text('Sender chooses amount',
                           style: T.text(14, w: T.w800)),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 6),
                       Text(
-                        'Your phone acts as an NFC reader. When the sender taps their JCOP4 card, their card transmits the handle, amount, note, and signed Turing MAC.',
+                        'Your phone is ready to read the sender\'s card. Amount and details will populate automatically once the sender taps.',
                         style: T.text(12, color: T.inkSub, height: 1.45),
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.only(top: 10),
-                        decoration: const BoxDecoration(
-                          border: Border(top: BorderSide(color: T.divider)),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text('Demo incoming packet',
-                                style: T.text(11.5, color: T.inkMuted)),
-                            Text('@andres · ₱350.00',
-                                style:
-                                    T.mono(11.5, w: T.w700, color: T.teal)),
-                          ],
-                        ),
                       ),
                     ],
                   ),
@@ -633,13 +624,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text('Receiving to',
                         style: T.text(11.5, color: T.inkMuted)),
-                    Text(
-                      '${user.displayHandle} · HCE Listener',
-                      style: T.mono(11.5, w: T.w700, color: T.ink),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        '${user.displayHandle} · NFC Wallet',
+                        textAlign: TextAlign.right,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: T.mono(11.5, w: T.w700, color: T.ink),
+                      ),
                     ),
                   ],
                 ),
@@ -826,7 +822,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ),
                         const SizedBox(height: 18),
                         Text(
-                          'Align the QR inside the frame',
+                          'Point your camera at a merchant QR code',
                           style: T.text(12, color: T.skyPale),
                         ),
                       ],
@@ -834,18 +830,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
-              Btn.text(
-                'Simulate scan',
-                variant: BtnVariant.glass,
-                width: double.infinity,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  showToast(
-                    context,
-                    'Merchant QR detected · Aling Nena\'s',
-                  );
-                },
+              const SizedBox(height: 10),
+              Text(
+                'Scan a supported store QR code or switch tabs to show your receive QR.',
+                textAlign: TextAlign.center,
+                style: T.text(11.5, color: T.inkSubtle, height: 1.35),
               ),
             ] else ...[
               Container(
@@ -934,7 +923,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final user = ref.watch(userProvider);
     final firstName =
-        user.name.trim().isNotEmpty ? user.name.trim().split(' ').first : 'Maria';
+        user.name.trim().isNotEmpty ? user.name.trim().split(' ').first : 'Member';
     final armed = user.cardArmed;
     final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final displayArmedSecs = armed
@@ -999,7 +988,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       color: T.ink,
                       onTap: () => showToast(
                         context,
-                        'CNN-LSTM shield active · 0 threats',
+                        'Account protection active · No alerts',
                       ),
                     ),
                     Positioned(
@@ -1044,7 +1033,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _WalletPocketHero(
           handle: user.displayHandle,
           holder: user.name.trim().isNotEmpty ? user.name.toUpperCase() : null,
-          cardNumber: user.activeCard?.cardNumber ?? '4532 •••• •••• 8821',
+          cardNumber: user.activeCard?.cardNumber ?? '•••• •••• •••• ••••',
           balance: _hideBalance ? null : user.balance,
           armed: armed,
           armedText: _mmss(displayArmedSecs),
@@ -1624,41 +1613,48 @@ class _WalletPocketHero extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: armed ? T.tealPale : T.op(T.skyPale, .9),
-                  borderRadius: BorderRadius.circular(99),
-                  border: armed
-                      ? Border.all(color: T.op(T.tealBright, .3))
-                      : null,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: armed ? T.tealBright : T.skyDeep,
+              Flexible(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: armed ? T.tealPale : T.op(T.skyPale, .9),
+                    borderRadius: BorderRadius.circular(99),
+                    border: armed
+                        ? Border.all(color: T.op(T.tealBright, .3))
+                        : null,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: armed ? T.tealBright : T.skyDeep,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      armed
-                          ? 'TAPAT LIVE · $armedText'
-                          : 'JCOP4 IN WALLET',
-                      style: T.mono(
-                        10.5,
-                        w: T.w700,
-                        color: armed ? T.tealPressed : T.skyText,
-                      ).copyWith(letterSpacing: 0.6),
-                    ),
-                  ],
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          armed
+                              ? 'TAPAT LIVE · $armedText'
+                              : 'CARD IN WALLET',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: T.mono(
+                            10.5,
+                            w: T.w700,
+                            color: armed ? T.tealPressed : T.skyText,
+                          ).copyWith(letterSpacing: 0.6),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               GestureDetector(
                 onTap: onOpenCards,
                 child: Row(
@@ -2082,7 +2078,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
     super.dispose();
   }
 
-  Future<void> _triggerTransfer({bool demoFallback = false}) async {
+  Future<void> _triggerTransfer() async {
     if (_phase == 'transferring' || _phase == 'done') return;
     _stepTimer?.cancel();
     setState(() {
@@ -2095,8 +2091,11 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
     final hasAccountContext =
         widget.userEmail != null && widget.userEmail!.trim().isNotEmpty;
 
-    if (demoFallback || !hasAccountContext) {
-      _runDemoAnimation();
+    if (!hasAccountContext) {
+      setState(() {
+        _phase = 'error';
+        _errorMsg = 'Sign in to your account to transfer with NFC.';
+      });
       return;
     }
 
@@ -2139,7 +2138,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
         );
       }
     } catch (e) {
-      res = {'success': false, 'error': 'NFC transfer error: $e'};
+      res = {'success': false, 'error': humanizeError(e.toString())};
     }
 
     _stepTimer?.cancel();
@@ -2154,38 +2153,11 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
     } else {
       setState(() {
         _phase = 'error';
-        _errorMsg =
-            (res['error'] as String?) ?? 'JCOP4 offline card transfer failed.';
+        _errorMsg = humanizeError(
+          (res['error'] as String?) ?? 'Could not complete card transfer.',
+        );
       });
     }
-  }
-
-  void _runDemoAnimation() {
-    _stepTimer?.cancel();
-    _stepTimer = Timer(const Duration(milliseconds: 420), () {
-      if (!mounted || _phase != 'transferring') return;
-      if (_packetIdx < 3) {
-        setState(() => _packetIdx++);
-        _runDemoAnimation();
-      } else {
-        final demoTptx = widget.expectedTptxId ??
-            TapatanCardWalletCodec.encodeTptxId(
-              TapatanCardWalletCodec.generateRandomTxId(),
-            );
-        setState(() {
-          _resultMap = {
-            'success': true,
-            'tptxId': demoTptx,
-            'amount': widget.amount,
-            'senderHandle': widget.cardHandle,
-            'uid': widget.cardUid,
-            'cardId': widget.cardId ?? NfcService.kDefaultCardId,
-            'simulated': true,
-          };
-          _phase = 'done';
-        });
-      }
-    });
   }
 
   String _peso(double amount) {
@@ -2206,14 +2178,17 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
         (_resultMap?['senderHandle'] as String?) ?? widget.cardHandle;
     final activeTptx = (_resultMap?['tptxId'] as String?) ??
         widget.expectedTptxId ??
-        'TPTX-SEALED';
+        'SEALED';
+    final amountDisplay = (_isReceive && activeAmt <= 0)
+        ? 'Open amount'
+        : _peso(activeAmt);
     final packets = [
-      ('Card Identity', '${widget.cardHandle} · ${widget.cardUid}'),
+      ('Card Identity', widget.cardHandle),
       (
-        'Transfer Payload',
-        '${_peso(activeAmt)}${widget.note != null ? ' · ${widget.note}' : ''}'
+        'Transfer Details',
+        '$amountDisplay${widget.note != null ? ' · ${widget.note}' : ''}'
       ),
-      ('App Seal (TPTX)', '$activeTptx · Turing Signed'),
+      ('Card Seal', 'Signed offline token · $activeTptx'),
     ];
 
     final title = _isSend
@@ -2241,7 +2216,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'ISO 14443-4 · TCW2 OFFLINE',
+                            'OFFLINE CARD TRANSFER',
                             style: T.mono(10, w: T.w700, color: T.skyDeep)
                                 .copyWith(letterSpacing: 1.5),
                           ),
@@ -2271,7 +2246,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                             color: _phase == 'done'
                                 ? T.tealPale
                                 : _phase == 'error'
-                                    ? T.redPale
+                                    ? const Color(0x1AE11D48)
                                     : T.skyPale,
                             borderRadius: BorderRadius.circular(16),
                           ),
@@ -2279,12 +2254,12 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                             _phase == 'done'
                                 ? LucideIcons.check
                                 : _phase == 'error'
-                                    ? LucideIcons.shieldAlert
+                                    ? LucideIcons.alertCircle
                                     : LucideIcons.nfcPhone,
                             color: _phase == 'done'
                                 ? T.teal
                                 : _phase == 'error'
-                                    ? T.red500
+                                    ? const Color(0xFFBE123C)
                                     : T.skyDeep,
                             size: 24,
                           ),
@@ -2299,7 +2274,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                                     ? 'RECEIVER TARGET'
                                     : _isReclaim
                                         ? 'ESCROWED ON CARD'
-                                        : 'YOUR NFC READER',
+                                        : 'YOUR NFC WALLET',
                                 style: T.mono(
                                   9.5,
                                   w: T.w700,
@@ -2315,19 +2290,21 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                               Text(
                                 _phase == 'ready'
                                     ? (_isSend
-                                        ? 'Slide or tap your card to seal offline voucher'
+                                        ? 'Slide or tap your card to seal offline transfer'
                                         : _isReclaim
-                                            ? 'Tap your JCOP4 card to reclaim funds'
+                                            ? 'Tap your card to reclaim funds'
                                             : 'Tap sender\'s card to verify & claim')
                                     : _phase == 'transferring'
-                                        ? 'Hold JCOP4 card steady · Turing 0x88 + 0xE2…'
+                                        ? 'Hold card steady against the back of your phone…'
                                         : _phase == 'error'
                                             ? 'Transfer not completed'
-                                            : 'Transfer verified · 0x9000',
+                                            : 'Transfer verified',
                                 style: T.text(
                                   11.5,
                                   w: T.w600,
-                                  color: _phase == 'error' ? T.red500 : T.teal,
+                                  color: _phase == 'error'
+                                      ? const Color(0xFFBE123C)
+                                      : T.teal,
                                 ),
                               ),
                             ],
@@ -2367,7 +2344,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                                     ),
                                     const SizedBox(width: 6),
                                     Text(
-                                      _peso(widget.amount),
+                                      amountDisplay,
                                       style: T.text(12.5, w: T.w700),
                                     ),
                                     if (widget.note != null)
@@ -2378,7 +2355,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                                   ],
                                 ),
                               ),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 8),
                               GestureDetector(
                                 onVerticalDragUpdate: (d) {
                                   setState(() {
@@ -2397,39 +2374,31 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                                 onTap: _triggerTransfer,
                                 child: Transform.translate(
                                   offset: Offset(0, _dragDy),
-                                  child: ConstrainedBox(
-                                    constraints:
-                                        const BoxConstraints(maxWidth: 294),
-                                    child: TapatCard3D(
-                                      handle: widget.cardHandle,
-                                      litPads: _dragDy < -12 ? 6 : 3,
-                                      nfcActive: _dragDy < -12,
-                                      badge: _isSend
-                                          ? 'OUTGOING VOUCHER'
-                                          : _isReclaim
-                                              ? 'RECLAIM VOUCHER'
-                                              : 'SENDER CARD',
-                                      interactive: false,
-                                      onTap: _triggerTransfer,
-                                    ),
+                                  child: CardNfcScanStage(
+                                    state: _dragDy < -12
+                                        ? CardScanState.scanning
+                                        : CardScanState.idle,
+                                    handle: widget.cardHandle,
+                                    litPads: _dragDy < -12 ? 6 : 3,
+                                    maxCardWidth: 280,
+                                    badge: _isSend
+                                        ? 'OUTGOING TRANSFER'
+                                        : _isReclaim
+                                            ? 'RECLAIM FUNDS'
+                                            : 'READY TO RECEIVE',
+                                    onTapCard: _triggerTransfer,
                                   ),
                                 ),
                               ),
                             ] else if (_phase == 'transferring') ...[
-                              ConstrainedBox(
-                                constraints:
-                                    const BoxConstraints(maxWidth: 264),
-                                child: TapatCard3D(
-                                  handle: widget.cardHandle,
-                                  litPads: 6,
-                                  nfcActive: true,
-                                  armed: true,
-                                  compact: true,
-                                  badge: 'NFC APDU ACTIVE',
-                                  interactive: false,
-                                ),
+                              CardNfcScanStage(
+                                state: CardScanState.scanning,
+                                handle: widget.cardHandle,
+                                compact: true,
+                                maxCardWidth: 256,
+                                badge: 'SCANNING CARD',
                               ),
-                              const SizedBox(height: 16),
+                              const SizedBox(height: 10),
                               Glass(
                                 radius: 22,
                                 padding: EdgeInsets.zero,
@@ -2483,47 +2452,14 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                                 ),
                               ),
                             ] else if (_phase == 'error') ...[
-                              Glass(
-                                radius: 26,
-                                padding: const EdgeInsets.all(22),
-                                child: Column(
-                                  children: [
-                                    Container(
-                                      width: 56,
-                                      height: 56,
-                                      decoration: const BoxDecoration(
-                                        color: T.redPale,
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: const Icon(
-                                        LucideIcons.shieldAlert,
-                                        color: T.red500,
-                                        size: 30,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Text(
-                                      'JCOP4 Offline Transfer Failed',
-                                      style: T.text(16, w: T.w800),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      _errorMsg,
-                                      textAlign: TextAlign.center,
-                                      style: T.text(
-                                        12.5,
-                                        color: T.inkSub,
-                                        height: 1.45,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 14),
-                                    LinkText(
-                                      'Use Demo Packet (No NFC Hardware)',
-                                      onTap: () =>
-                                          _triggerTransfer(demoFallback: true),
-                                    ),
-                                  ],
-                                ),
+                              CardNfcScanStage(
+                                state: CardScanState.retry,
+                                handle: widget.cardHandle,
+                                compact: true,
+                                maxCardWidth: 250,
+                                statusLabel: _errorMsg.isNotEmpty
+                                    ? _errorMsg
+                                    : 'Hold your card flat against the phone and try again.',
                               ),
                             ] else ...[
                               Glass(

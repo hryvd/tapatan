@@ -266,12 +266,26 @@ class CardFace extends StatelessWidget {
     final dark = card.material == 'chrome';
     final txt = dark ? T.slate900 : Colors.white;
     final sub = card.physical ? 'JCOP4 J3R150' : card.kind == 'bank' ? (card.bank ?? 'BANK').toUpperCase() : 'VIRTUAL';
+    final sheenX = (tiltX * 0.7).clamp(-0.9, 0.9);
+    final sheenY = (tiltY * 0.7).clamp(-0.9, 0.9);
     return AspectRatio(
       aspectRatio: kCardAspect,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(T.rCard),
         child: Stack(fit: StackFit.expand, children: [
           _materialBg(m),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment(sheenX, sheenY),
+                radius: 1.05,
+                colors: [
+                  Colors.white.withValues(alpha: dark ? .30 : .16),
+                  Colors.transparent,
+                ],
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.all(16),
             child: DefaultTextStyle(
@@ -382,10 +396,10 @@ class _Card3DState extends State<Card3D> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    _in = AnimationController(vsync: this, duration: const Duration(milliseconds: 280))..forward();
-    _flip = AnimationController(vsync: this, duration: const Duration(milliseconds: 420), value: widget.flipped ? 1 : 0);
-    _rel = AnimationController(vsync: this, duration: const Duration(milliseconds: 220))
-      ..addListener(() => _touch.value = Offset.lerp(_relFrom, Offset.zero, Curves.easeOut.transform(_rel.value))!);
+    _in = AnimationController(vsync: this, duration: const Duration(milliseconds: 420))..forward();
+    _flip = AnimationController(vsync: this, duration: const Duration(milliseconds: 560), value: widget.flipped ? 1 : 0);
+    _rel = AnimationController(vsync: this, duration: const Duration(milliseconds: 360))
+      ..addListener(() => _touch.value = Offset.lerp(_relFrom, Offset.zero, Curves.easeOutCubic.transform(_rel.value))!);
     if (widget.gyro && !_static) _startSensor();
   }
 
@@ -569,21 +583,25 @@ class _Card3DState extends State<Card3D> with TickerProviderStateMixin {
       builder: (_, _) {
         final t = _touch.value;
         final g = _gyro.value;
-        final v = Curves.easeOutCubic.transform(_in.value);
-        final flip = Curves.easeInOut.transform(_flip.value);
-        final rx = (_sensorOk ? 0.0 : 8 * math.pi / 180) - t.dy * 0.21 + g.dx + (1 - v) * 0.35;
+        final v = const Cubic(0.22, 1.0, 0.36, 1.0).transform(_in.value);
+        final flip = const Cubic(0.22, 1.0, 0.36, 1.0).transform(_flip.value);
+        final flipArc = math.sin(flip * math.pi);
+        final rx = (_sensorOk ? 0.0 : 8 * math.pi / 180) - t.dy * 0.21 + g.dx + (1 - v) * 0.35 - flipArc * 0.12;
         final ry = (_sensorOk ? 0.0 : -12 * math.pi / 180) + t.dx * 0.31 + g.dy + flip * math.pi;
         final showFront = math.cos(ry) >= 0;
         final m = Matrix4.identity()
-          ..setEntry(3, 2, 1 / 1200)
+          ..setEntry(3, 2, 1 / 1100)
           ..rotateX(rx)
           ..rotateY(ry);
-        final s = (0.88 + 0.12 * v);
+        final s = (0.90 + 0.10 * v) * (1.0 + 0.06 * flipArc);
+        final txLive = (t.dx + g.dy * 1.4).clamp(-1.0, 1.0);
+        final tyLive = (t.dy - g.dx * 1.4).clamp(-1.0, 1.0);
+        final liveFront = (txLive == 0 && tyLive == 0) ? front : widget.front(txLive, tyLive);
         return Transform.translate(
           offset: Offset(widget.enterFrom.dx * (1 - v), widget.enterFrom.dy * (1 - v)),
           child: Transform.scale(
             scale: s,
-            child: Transform(alignment: Alignment.center, transform: m, child: showFront ? front : back),
+            child: Transform(alignment: Alignment.center, transform: m, child: showFront ? liveFront : back),
           ),
         );
       },

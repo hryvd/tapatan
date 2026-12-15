@@ -35,7 +35,6 @@ String humanizeError(
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
-  final lower = text.toLowerCase();
   final rawLower = raw.toLowerCase();
 
   if (rawLower.contains('unavailable') ||

@@ -11,14 +11,19 @@ import 'package:secure_nfc_pay/screens/camera_capture_overlay.dart';
 import 'package:secure_nfc_pay/screens/face_liveness_screen.dart';
 import 'package:secure_nfc_pay/screens/home_screen.dart';
 import 'package:secure_nfc_pay/screens/nfc_flow_screen.dart';
+import 'package:secure_nfc_pay/screens/nfc_unlock_screen.dart';
+import 'package:secure_nfc_pay/screens/profile_screen.dart';
 import 'package:secure_nfc_pay/screens/security_info_screen.dart';
+import 'package:secure_nfc_pay/screens/virtual_cards_screen.dart';
 import 'package:secure_nfc_pay/services/account_backend_service.dart';
 import 'package:secure_nfc_pay/ui/card_face.dart' as ui_card;
+import 'package:secure_nfc_pay/ui/card_nfc_scanner.dart';
 import 'package:secure_nfc_pay/ui/motion.dart';
 import 'package:secure_nfc_pay/ui/tapatan_brand.dart';
 import 'package:secure_nfc_pay/ui/tapat_card_3d.dart';
 import 'package:secure_nfc_pay/ui/tokens.dart';
 import 'package:secure_nfc_pay/ui/widgets.dart';
+import 'package:secure_nfc_pay/utils/error_messages.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -92,8 +97,8 @@ void main() {
     expect(find.text('Email address'), findsOneWidget);
     expect(find.text('Auto-logs in on 6th PIN digit'), findsOneWidget);
     expect(find.text('Confirm'), findsNothing);
-    expect(find.byType(PinDots), findsOneWidget);
-    expect(tester.widget<PinDots>(find.byType(PinDots)).max, 6);
+    expect(find.byType(PinDots), findsNothing);
+    expect(find.byType(TapatCard3D), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -153,17 +158,31 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    // Dedicated returning-user quick-unlock view
+    // Dedicated returning-user quick-unlock view (PIN progress lives inside the card only)
     expect(find.text('Welcome back, Elena'), findsOneWidget);
     expect(find.text('elena.quick@tapat.ph'), findsOneWidget);
     expect(find.text('Switch'), findsOneWidget);
     expect(find.text('Use another account'), findsOneWidget);
-    expect(find.byType(PinDots), findsOneWidget);
+    expect(find.byType(PinDots), findsNothing);
+    expect(find.byType(TapatCard3D), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp(r'PIN progress: 0 of 6 digits')),
+      findsOneWidget,
+    );
     expect(find.byType(Numpad), findsOneWidget);
-    expect(tester.widget<PinDots>(find.byType(PinDots)).max, 6);
     expect(find.text('Email address'), findsNothing);
     expect(find.text('Confirm'), findsNothing);
     expect(tester.takeException(), isNull);
+
+    // Entering two PIN digits lights pads inside the card with zero PinDots strip
+    await tester.tap(find.descendant(of: find.byType(Numpad), matching: find.text('1')));
+    await tester.pump();
+    await tester.tap(find.descendant(of: find.byType(Numpad), matching: find.text('2')));
+    await tester.pump();
+    expect(
+      find.bySemanticsLabel(RegExp(r'PIN progress: 2 of 6 digits')),
+      findsOneWidget,
+    );
 
     // Switch leads to Hardware Sign In & saved accounts list
     await tester.tap(find.text('Switch'));
@@ -546,7 +565,13 @@ void main() {
 
     expect(find.text('Enter 6-digit PIN'), findsOneWidget);
     expect(find.text('Confirm'), findsNothing);
-    expect(tester.widget<PinDots>(find.byType(PinDots)).max, 6);
+    expect(find.byType(PinDots), findsNothing);
+    expect(find.byType(TapatCard3D), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp(r'PIN progress: 0 of 6 digits')),
+      findsOneWidget,
+    );
+    expect(find.text('Arm via Provisioned JCOP4 Card'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -573,7 +598,7 @@ void main() {
     expect(find.byType(SplashIntro), findsOneWidget);
     expect(find.byType(AppBackground), findsOneWidget);
 
-    await tester.pump(const Duration(milliseconds: 2400));
+    await tester.pump(const Duration(milliseconds: 2650));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byType(SplashIntro), findsNothing);
 
@@ -631,6 +656,226 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     final homeHero = tester.widget<Hero>(find.byType(Hero).first);
     expect(homeHero.tag, kHeroCardTag);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Commercial QA: zero 350/demo presets, clean Profile->Settings, all cards out at 360x780 & 390x844, card scanner & frosted alerts', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await AccountBackendService.initialize();
+
+    // 1. humanizeError strips hex/exception codes cleanly
+    expect(
+      humanizeError('SW 0x6982 · SECURITY_STATUS_NOT_SATISFIED'),
+      'This card does not match your account. Try your linked tap@tan card.',
+    );
+    expect(
+      humanizeError('NFC error: PlatformException(tag_lost, Tag was lost, null)'),
+      'Card moved too soon. Hold it steady against the back of your phone.',
+    );
+    expect(
+      humanizeError('NFC is disabled on this device.'),
+      'NFC is turned off. Enable NFC in phone settings to continue.',
+    );
+
+    // Test on compact 360x780 viewport first
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // 2. Receive Open Amount sheet has ZERO 350 preset / @andres / demo packet; QR has no Simulate scan
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: Scaffold(body: HomeScreen())),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('Receive'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('350'), findsNothing);
+    expect(find.textContaining('@andres'), findsNothing);
+    await tester.tap(find.text('Open Amount'));
+    await tester.pump();
+    expect(find.textContaining('350'), findsNothing);
+    expect(find.textContaining('@andres'), findsNothing);
+    expect(find.text('Demo incoming packet'), findsNothing);
+    expect(find.text('Dinner split'), findsNothing);
+    await tester.tapAt(const Offset(180, 40));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Scan QR'));
+    await tester.pumpAndSettle();
+    expect(find.text('Simulate scan'), findsNothing);
+    await tester.tapAt(const Offset(180, 40));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Cash In').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter amount to Cash In'), findsOneWidget);
+    await tester.tapAt(const Offset(180, 40));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('@andres · ₱'), findsNothing);
+    await tester.tapAt(const Offset(180, 40));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Compact 360x780 overflow check on AnalyticsScreen & AuthScreen
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: Scaffold(body: AnalyticsScreen())),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('No activity yet'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: AuthScreen(showSplash: false)),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(tester.takeException(), isNull);
+
+    // 3. Profile hides secondary/dev items and exposes clean Settings hub
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: Scaffold(body: ProfileScreen())),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Thesis security metrics'), findsNothing);
+    expect(find.text('Account settings'), findsNothing);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Single-Tap Auto-Lock'), findsOneWidget);
+    expect(find.text('Security & Protection'), findsOneWidget);
+    expect(find.text('Change 6-digit PIN'), findsOneWidget);
+    expect(find.text('Re-sync Smart Card'), findsOneWidget);
+    expect(find.text('Report Lost Card'), findsOneWidget);
+    await tester.tapAt(const Offset(180, 40));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // 4. VirtualCardsScreen renders all cards out cleanly on both 360x780 & 390x844
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: Scaffold(body: VirtualCardsScreen())),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 800));
+    final cardsContainer =
+        ProviderScope.containerOf(tester.element(find.byType(VirtualCardsScreen)));
+    cardsContainer.read(userProvider.notifier).addVirtualCard(
+          CardData(
+            id: 'card-tapat-primary',
+            provider: 'Tapat Smart Card',
+            cardNumber: '4532 •••• •••• 8821',
+            holderName: 'TAPAT MEMBER',
+            expiry: '12/29',
+            cvv: '882',
+            type: 'visa',
+            colors: const [Color(0xFF0369A1), Color(0xFF0891B2)],
+          ),
+        );
+    cardsContainer.read(userProvider.notifier).addVirtualCard(
+          CardData(
+            id: 'card-extra-1',
+            provider: 'BPI Savings',
+            cardNumber: '5412 •••• •••• 9912',
+            holderName: 'TAPAT MEMBER',
+            expiry: '10/29',
+            cvv: '321',
+            type: 'bank',
+            colors: const [Color(0xFF1E3A8A), Color(0xFF0284C7)],
+          ),
+        );
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.text('CARDS OUT OF WALLET'), findsOneWidget);
+    expect(find.text('BPI Savings'), findsWidgets);
+    await tester.tap(find.text('Spread'));
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.text('All Cards Out (2)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 5. CardNfcScanStage renders all 5 states cleanly without overflow
+    tester.view.physicalSize = const Size(390, 844);
+    for (final st in CardScanState.values) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: CardNfcScanStage(
+                state: st,
+                handle: '@qauser',
+                retrySecondsLeft: 3,
+                statusLabel: 'Status for ${st.name}',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byType(TapatCard3D), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+
+    // 6. NfcUnlockScreen has zero bypass buttons
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NfcUnlockScreen(
+          userName: 'Elena Reyes',
+          cardId: 'CARD_ELENA',
+          onUnlocked: () {},
+          onBack: () {},
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(PinDots), findsNothing);
+    expect(find.text('Arm via Provisioned JCOP4 Card'), findsNothing);
+    await tester.tap(find.text('Tap card instead'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(CardNfcScanStage), findsOneWidget);
+    expect(find.text('Arm via Provisioned JCOP4 Card'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // 7. Frosted error notification renders without harsh solid red box
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () =>
+                    showToast(ctx, 'SW 0x6982 · SECURITY_STATUS_NOT_SATISFIED', isError: true),
+                child: const Text('Trigger Toast'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Trigger Toast'));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(
+      find.text('This card does not match your account. Try your linked tap@tan card.'),
+      findsOneWidget,
+    );
+    final toastContainers = tester.widgetList<Container>(find.byType(Container));
+    for (final c in toastContainers) {
+      final deco = c.decoration as BoxDecoration?;
+      if (deco?.color != null) {
+        expect(deco!.color, isNot(T.red500));
+      }
+    }
+    await tester.pump(const Duration(seconds: 4));
     expect(tester.takeException(), isNull);
   });
 }
