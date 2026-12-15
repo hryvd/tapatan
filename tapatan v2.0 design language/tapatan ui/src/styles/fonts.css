@@ -1,0 +1,27 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+@font-face {
+  font-family: 'Etna';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: local('Etna Sans Serif'),
+       local('Etna'),
+       url('/fonts/etna.woff') format('woff'),
+       url('https://fonts.cdnfonts.com/s/87013/etnafreefont.woff') format('woff');
+}
+
+body {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+.font-brand {
+  font-family: 'Etna', 'Plus Jakarta Sans', sans-serif;
+  font-synthesis: none;
+}
+.font-mono-ui {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  letter-spacing: 0;
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Enables secure online banking with NFC hardware keys, offering real-time threat alerts powered by machine learning to enhance security effectiveness.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

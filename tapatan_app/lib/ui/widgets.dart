@@ -4,7 +4,9 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../utils/error_messages.dart';
 import '../utils/lucide_icons.dart';
+import 'card_nfc_scanner.dart';
 import 'tokens.dart';
 
 // ───────────────────────── Press animation ─────────────────────────
@@ -1206,12 +1208,12 @@ Future<T2?> showAppSheet<T2>(
     barrierDismissible: true,
     barrierLabel: 'Close',
     barrierColor: Colors.transparent,
-    transitionDuration: const Duration(milliseconds: 340),
+    transitionDuration: const Duration(milliseconds: 380),
     pageBuilder: (ctx, a, b) => _SheetBody(title: title, tall: tall, child: child),
     transitionBuilder: (ctx, a, b, child) {
       final curved = CurvedAnimation(
         parent: a,
-        curve: Curves.easeOutCubic,
+        curve: const Cubic(0.22, 1.0, 0.36, 1.0),
         reverseCurve: Curves.easeInCubic,
       );
       return Stack(
@@ -1222,15 +1224,19 @@ Future<T2?> showAppSheet<T2>(
               child: FadeTransition(
                 opacity: curved,
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
-                  child: ColoredBox(color: T.inkOp(.35)),
+                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  child: ColoredBox(color: T.inkOp(.34)),
                 ),
               ),
             ),
           ),
           SlideTransition(
-            position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(curved),
-            child: child,
+            position: Tween(begin: const Offset(0, 0.96), end: Offset.zero).animate(curved),
+            child: ScaleTransition(
+              scale: Tween(begin: 0.97, end: 1.0).animate(curved),
+              alignment: Alignment.bottomCenter,
+              child: child,
+            ),
           ),
         ],
       );
@@ -1316,7 +1322,7 @@ class _SheetBody extends StatelessWidget {
   }
 }
 
-// ───────────────────────── Top Floating Dark-Ink Pill Toast ─────────────────────────
+// ───────────────────────── Floating Frosted Obsidian Notification ─────────────────────────
 OverlayEntry? _toast;
 Timer? _toastTimer;
 
@@ -1327,61 +1333,38 @@ void showToast(
   Duration? duration,
 }) {
   _toastTimer?.cancel();
-  _toast?.remove();
+  if (_toast != null && _toast!.mounted) {
+    _toast!.remove();
+  }
+  _toast = null;
+
   final overlay = Overlay.of(context, rootOverlay: true);
-  final top = MediaQuery.of(context).padding.top + 52;
-  final entry = OverlayEntry(
+  final displayMessage = isError ? humanizeError(message) : message;
+  final top = MediaQuery.of(context).padding.top + 14;
+  late OverlayEntry entry;
+
+  void dismiss() {
+    _toastTimer?.cancel();
+    if (entry.mounted) {
+      entry.remove();
+    }
+    if (_toast == entry) {
+      _toast = null;
+    }
+  }
+
+  entry = OverlayEntry(
     builder: (_) => Positioned(
       top: top,
       left: 16,
       right: 16,
-      child: IgnorePointer(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 340),
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: 1),
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOut,
-              builder: (_, v, c) => Opacity(
-                opacity: v,
-                child: Transform.translate(offset: Offset(0, -18 * (1 - v)), child: c),
-              ),
-              child: Material(
-                type: MaterialType.transparency,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-                  decoration: BoxDecoration(
-                    color: isError ? T.red500 : T.ink,
-                    borderRadius: BorderRadius.circular(999),
-                    boxShadow: T.strongShadow,
-                  ),
-                  child: isError
-                      ? Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(LucideIcons.alertCircle, size: 15, color: Colors.white),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                message,
-                                style: T.text(12, w: T.w600, color: Colors.white, height: 1.35),
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        )
-                      : Text(
-                          message,
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: T.text(12, w: T.w600, color: Colors.white),
-                        ),
-                ),
-              ),
-            ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: _FloatingToastBanner(
+            message: displayMessage,
+            isError: isError,
+            onDismiss: dismiss,
           ),
         ),
       ),
@@ -1390,15 +1373,139 @@ void showToast(
   _toast = entry;
   overlay.insert(entry);
   _toastTimer = Timer(
-    duration ?? Duration(milliseconds: isError ? 3200 : 2200),
-    () {
-      entry.remove();
-      if (_toast == entry) _toast = null;
-    },
+    duration ?? Duration(milliseconds: isError ? 3400 : 2400),
+    dismiss,
   );
 }
 
-// ───────────────────────── Light-Mode NFC Tap Overlay ─────────────────────────
+class _FloatingToastBanner extends StatefulWidget {
+  final String message;
+  final bool isError;
+  final VoidCallback onDismiss;
+
+  const _FloatingToastBanner({
+    required this.message,
+    required this.isError,
+    required this.onDismiss,
+  });
+
+  @override
+  State<_FloatingToastBanner> createState() => _FloatingToastBannerState();
+}
+
+class _FloatingToastBannerState extends State<_FloatingToastBanner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    )..forward();
+    _slide = CurvedAnimation(
+      parent: _ctrl,
+      curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = widget.isError ? const Color(0xFFFB7185) : T.tealMint;
+    final badgeBg = widget.isError
+        ? const Color(0x33FB7185)
+        : const Color(0x332DD4BF);
+
+    return AnimatedBuilder(
+      animation: _slide,
+      builder: (_, child) => Opacity(
+        opacity: _slide.value.clamp(0.0, 1.0),
+        child: Transform.translate(
+          offset: Offset(0, -18.0 * (1.0 - _slide.value)),
+          child: Transform.scale(
+            scale: 0.94 + 0.06 * _slide.value,
+            child: child,
+          ),
+        ),
+      ),
+      child: GestureDetector(
+        onTap: widget.onDismiss,
+        onVerticalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) < -120) {
+            widget.onDismiss();
+          }
+        },
+        child: Material(
+          type: MaterialType.transparency,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(12, 10, 16, 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xEA0F172A),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                    color: widget.isError
+                        ? const Color(0x40FB7185)
+                        : const Color(0x2EFFFFFF),
+                    width: 0.9,
+                  ),
+                  boxShadow: T.strongShadow,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: badgeBg,
+                      ),
+                      child: Icon(
+                        widget.isError
+                            ? LucideIcons.alertCircle
+                            : LucideIcons.check,
+                        size: 15,
+                        color: accent,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(
+                        widget.message,
+                        style: T.text(
+                          12.5,
+                          w: T.w600,
+                          color: Colors.white,
+                          height: 1.35,
+                        ),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ───────────────────────── Card-Emanating NFC Tap Overlay ─────────────────────────
 class NfcTap extends StatefulWidget {
   final String title;
   final List<String> apdu;
@@ -1421,30 +1528,20 @@ class NfcTap extends StatefulWidget {
 
 enum _Phase { scan, verify, ok, fail }
 
-class _NfcTapState extends State<NfcTap> with TickerProviderStateMixin {
+class _NfcTapState extends State<NfcTap> {
   _Phase phase = _Phase.scan;
   int step = 0, left = 5;
-  bool forceFail = false;
   Timer? _t;
-  late final AnimationController _ring;
-  late final AnimationController _shake;
-  late final AnimationController _dash;
 
   @override
   void initState() {
     super.initState();
-    _ring = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))..repeat();
-    _shake = AnimationController(vsync: this, duration: const Duration(milliseconds: 500));
-    _dash = AnimationController(vsync: this, duration: const Duration(seconds: 5));
     _enter();
   }
 
   @override
   void dispose() {
     _t?.cancel();
-    _ring.dispose();
-    _shake.dispose();
-    _dash.dispose();
     super.dispose();
   }
 
@@ -1458,17 +1555,9 @@ class _NfcTapState extends State<NfcTap> with TickerProviderStateMixin {
     _t?.cancel();
     switch (phase) {
       case _Phase.scan:
-        _t = Timer(const Duration(milliseconds: 2400), () {
-          if (forceFail) {
-            forceFail = false;
-            left = 5;
-            _shake.forward(from: 0);
-            _dash.forward(from: 0);
-            _set(_Phase.fail);
-          } else {
-            step = 0;
-            _set(_Phase.verify);
-          }
+        _t = Timer(const Duration(milliseconds: 2000), () {
+          step = 0;
+          _set(_Phase.verify);
         });
         break;
       case _Phase.verify:
@@ -1484,13 +1573,13 @@ class _NfcTapState extends State<NfcTap> with TickerProviderStateMixin {
 
   void _tickVerify() {
     if (step < widget.apdu.length) {
-      _t = Timer(const Duration(milliseconds: 650), () {
+      _t = Timer(const Duration(milliseconds: 550), () {
         if (!mounted) return;
         setState(() => step++);
         _tickVerify();
       });
     } else {
-      _t = Timer(const Duration(milliseconds: 400), () => _set(_Phase.ok));
+      _t = Timer(const Duration(milliseconds: 350), () => _set(_Phase.ok));
     }
   }
 
@@ -1509,14 +1598,19 @@ class _NfcTapState extends State<NfcTap> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final fail = phase == _Phase.fail, ok = phase == _Phase.ok;
-    final tone = fail ? T.red400 : ok ? T.teal : T.skyDeep;
     final title = ok
         ? 'Approved'
         : fail
-            ? 'Unauthorized Card'
+            ? 'Card Not Recognized'
             : phase == _Phase.verify
-                ? 'Verifying…'
+                ? 'Verifying Card…'
                 : widget.title;
+    final scanState = switch (phase) {
+      _Phase.scan => CardScanState.scanning,
+      _Phase.verify => CardScanState.verifying,
+      _Phase.ok => CardScanState.success,
+      _Phase.fail => CardScanState.retry,
+    };
 
     return Material(
       type: MaterialType.transparency,
@@ -1525,14 +1619,19 @@ class _NfcTapState extends State<NfcTap> with TickerProviderStateMixin {
           filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
           child: Container(
             color: T.op(T.bg, .95),
-            padding: EdgeInsets.fromLTRB(24, MediaQuery.of(context).padding.top + 40, 24, 32),
+            padding: EdgeInsets.fromLTRB(
+              24,
+              MediaQuery.of(context).padding.top + 36,
+              24,
+              32,
+            ),
             child: Stack(
               children: [
                 Column(
                   children: [
                     Text(
-                      'ISO 14443-4 · JCOP4 J3R150',
-                      style: T.mono(11, color: T.inkSubtle, ls: 1.1),
+                      'TAPATAN NFC',
+                      style: T.mono(10.5, w: T.w700, color: T.inkSubtle, ls: 1.4),
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -1541,86 +1640,17 @@ class _NfcTapState extends State<NfcTap> with TickerProviderStateMixin {
                       style: T.text(22, w: T.w800),
                     ),
                     Expanded(
-                      child: AnimatedBuilder(
-                        animation: _shake,
-                        builder: (_, c) {
-                          final v = _shake.value;
-                          final dx = fail && _shake.isAnimating
-                              ? (v < .2
-                                  ? -8 * v / .2
-                                  : v < .4
-                                      ? -8 + 16 * (v - .2) / .2
-                                      : v < .6
-                                          ? 8 - 16 * (v - .4) / .2
-                                          : v < .8
-                                              ? -8 + 16 * (v - .6) / .2
-                                              : 8 * (1 - v) / .2)
-                              : 0.0;
-                          return Transform.translate(offset: Offset(dx, 0), child: c);
-                        },
-                        child: Center(
-                          child: Stack(
-                            alignment: Alignment.center,
-                            clipBehavior: Clip.none,
-                            children: [
-                              if (!fail && !ok)
-                                for (var i = 0; i < 3; i++)
-                                  AnimatedBuilder(
-                                    animation: _ring,
-                                    builder: (_, _) {
-                                      final p = ((_ring.value * 2.4 - i * .8) / 2.4) % 1.0;
-                                      final pp = p < 0 ? p + 1 : p;
-                                      final eased = Curves.easeOut.transform(pp);
-                                      return Opacity(
-                                        opacity: .75 * (1 - eased),
-                                        child: Transform.scale(
-                                          scale: .4 + 1.2 * eased,
-                                          child: Container(
-                                            width: 208,
-                                            height: 208,
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              border: Border.all(color: tone, width: 2),
-                                            ),
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                              if (fail)
-                                SizedBox(
-                                  width: 224,
-                                  height: 224,
-                                  child: AnimatedBuilder(
-                                    animation: _dash,
-                                    builder: (_, _) => CustomPaint(painter: _RingPainter(_dash.value)),
-                                  ),
-                                ),
-                              AnimatedScale(
-                                scale: ok ? 1.08 : 1,
-                                duration: const Duration(milliseconds: 250),
-                                child: Container(
-                                  width: 128,
-                                  height: 128,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: Colors.white,
-                                    border: Border.all(color: T.surfaceBorder),
-                                    boxShadow: T.strongShadow,
-                                  ),
-                                  child: Icon(
-                                    ok
-                                        ? LucideIcons.check
-                                        : fail
-                                            ? LucideIcons.shieldAlert
-                                            : LucideIcons.nfc,
-                                    size: 56,
-                                    color: tone,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                      child: Center(
+                        child: CardNfcScanStage(
+                          state: scanState,
+                          retrySecondsLeft: left,
+                          statusLabel: fail
+                              ? 'Hold your linked tap@tan card steady against the phone.'
+                              : ok
+                                  ? 'Payment authorized'
+                                  : phase == _Phase.verify
+                                      ? 'Securing card session…'
+                                      : 'Hold your card against the back of your phone',
                         ),
                       ),
                     ),
@@ -1648,85 +1678,40 @@ class _NfcTapState extends State<NfcTap> with TickerProviderStateMixin {
   Widget _bottom(bool fail, bool ok) {
     switch (phase) {
       case _Phase.scan:
-        return Column(
-          children: [
-            Text(
-              'Hold your tap@tan card to the back of your phone',
-              textAlign: TextAlign.center,
-              style: T.text(13, color: T.inkSub),
-            ),
-            const SizedBox(height: 12),
-            LinkText(
-              'Demo: simulate unauthorized card',
-              onTap: () => setState(() => forceFail = true),
-            ),
-          ],
+        return Text(
+          'Automatic card detection is active',
+          textAlign: TextAlign.center,
+          style: T.text(12.5, color: T.inkSub),
         );
       case _Phase.verify:
-        return Column(
-          children: [
-            Text(
-              'Securely verifying your JCOP4 card…',
-              style: T.text(13, color: T.inkSub),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              widget.apdu[step.clamp(0, widget.apdu.length - 1)],
-              textAlign: TextAlign.center,
-              style: T.mono(11, w: T.w600, color: T.skyDeep),
-            ),
-          ],
+        return Text(
+          widget.apdu.isNotEmpty
+              ? widget.apdu[step.clamp(0, widget.apdu.length - 1)]
+              : 'Checking card signature…',
+          textAlign: TextAlign.center,
+          style: T.text(12, w: T.w600, color: T.skyDeep),
         );
       case _Phase.fail:
-        return Column(
-          children: [
-            Text('Trying again in ${left}s…', style: T.text(12, color: T.inkSubtle)),
-            const SizedBox(height: 12),
-            Btn(
-              variant: BtnVariant.glass,
-              width: double.infinity,
-              onTap: () => _set(_Phase.scan),
-              child: Text('Retry Now (${left}s)'),
-            ),
-          ],
+        return Btn(
+          variant: BtnVariant.glass,
+          width: double.infinity,
+          onTap: () => _set(_Phase.scan),
+          child: Text('Try Again (${left}s)'),
         );
       case _Phase.ok:
         return Column(
           children: [
             if (widget.successNode != null) widget.successNode!,
             const SizedBox(height: 12),
-            Btn(width: double.infinity, onTap: widget.onSuccess, child: Text(widget.doneLabel)),
+            Btn(
+              width: double.infinity,
+              onTap: widget.onSuccess,
+              child: Text(widget.doneLabel),
+            ),
           ],
         );
     }
   }
-}
-
-class _RingPainter extends CustomPainter {
-  final double p;
-  _RingPainter(this.p);
-  @override
-  void paint(Canvas canvas, Size s) {
-    final c = s.center(Offset.zero);
-    final r = s.width * .45;
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = s.width * .03
-        ..color = T.inkOp(.1),
-    );
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = s.width * .03
-      ..strokeCap = StrokeCap.round
-      ..color = T.amber500;
-    canvas.drawArc(Rect.fromCircle(center: c, radius: r), -1.5708, 6.2832 * (1 - p), false, paint);
-  }
-
-  @override
-  bool shouldRepaint(_RingPainter o) => o.p != p;
 }
 
 Future<bool?> showNfcTap(
