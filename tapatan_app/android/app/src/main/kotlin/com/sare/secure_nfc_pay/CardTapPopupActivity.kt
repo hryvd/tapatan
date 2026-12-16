@@ -6,6 +6,7 @@ import android.nfc.Tag
 import android.nfc.tech.IsoDep
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs
 import io.flutter.embedding.engine.FlutterEngine
@@ -52,15 +53,24 @@ class CardTapPopupActivity : FlutterActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        @Suppress("DEPRECATION")
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+        )
         super.onCreate(savedInstanceState)
-        latestPayload = extractTapPayload(intent)
+        dispatchTapIntent(intent, notifyFlutter = false)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        latestPayload = extractTapPayload(intent)
-        methodChannel?.invokeMethod("onNewCardTap", latestPayload)
+        dispatchTapIntent(intent, notifyFlutter = true)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -71,10 +81,15 @@ class CardTapPopupActivity : FlutterActivity() {
         ).also { ch ->
             ch.setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "getInitialTapPayload" -> result.success(latestPayload)
+                    "getInitialTapPayload" -> {
+                        if (latestPayload.isEmpty()) {
+                            dispatchTapIntent(intent, notifyFlutter = false)
+                        }
+                        result.success(latestPayload)
+                    }
                     "dismissPopup" -> {
                         result.success(true)
-                        finish()
+                        finishAndRemoveTaskSafe()
                     }
                     "openMainApp" -> {
                         val launch = Intent(this, MainActivity::class.java).apply {
@@ -84,7 +99,7 @@ class CardTapPopupActivity : FlutterActivity() {
                         }
                         startActivity(launch)
                         result.success(true)
-                        finish()
+                        finishAndRemoveTaskSafe()
                     }
                     else -> result.notImplemented()
                 }
@@ -92,45 +107,75 @@ class CardTapPopupActivity : FlutterActivity() {
         }
     }
 
-    private fun extractTapPayload(intent: Intent?): Map<String, Any> {
+    private fun finishAndRemoveTaskSafe() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            finishAndRemoveTask()
+        } else {
+            finish()
+        }
+    }
+
+    private fun dispatchTapIntent(intent: Intent?, notifyFlutter: Boolean) {
         val tag = extractNfcTag(intent)
         if (tag == null) {
-            return mapOf(
+            latestPayload = mapOf(
                 "hasTag" to false,
                 "uid" to "",
                 "isTapatanCard" to false,
                 "detectedAtMs" to System.currentTimeMillis(),
             )
+            if (notifyFlutter) {
+                methodChannel?.invokeMethod("onNewCardTap", latestPayload)
+            }
+            return
         }
 
         val uid = tag.id?.joinToString(":") { "%02X".format(it) } ?: ""
-        var isTapatanCard = false
-        val isoDep = IsoDep.get(tag)
-        if (isoDep != null) {
-            try {
-                isoDep.timeout = 1200
-                isoDep.connect()
-                val resp = isoDep.transceive(SELECT_TAPAT_AID)
-                if (resp != null && resp.size >= 2) {
-                    val sw1 = resp[resp.size - 2].toInt() and 0xFF
-                    val sw2 = resp[resp.size - 1].toInt() and 0xFF
-                    isTapatanCard = (sw1 == 0x90 && sw2 == 0x00)
-                }
-            } catch (_: Exception) {
-                // Tag moved before handshake completed; Flutter still shows quick-activate UI.
-            } finally {
-                try {
-                    isoDep.close()
-                } catch (_: Exception) {}
-            }
-        }
-
-        return mapOf(
+        val detectedAt = System.currentTimeMillis()
+        latestPayload = mapOf(
             "hasTag" to true,
             "uid" to uid,
-            "isTapatanCard" to isTapatanCard,
-            "detectedAtMs" to System.currentTimeMillis(),
+            "isTapatanCard" to false,
+            "detectedAtMs" to detectedAt,
         )
+        if (notifyFlutter) {
+            methodChannel?.invokeMethod("onNewCardTap", latestPayload)
+        }
+
+        Thread {
+            var isTapatanCard = false
+            val isoDep = IsoDep.get(tag)
+            if (isoDep != null) {
+                try {
+                    isoDep.timeout = 450
+                    isoDep.connect()
+                    val resp = isoDep.transceive(SELECT_TAPAT_AID)
+                    if (resp != null && resp.size >= 2) {
+                        val sw1 = resp[resp.size - 2].toInt() and 0xFF
+                        val sw2 = resp[resp.size - 1].toInt() and 0xFF
+                        isTapatanCard = (sw1 == 0x90 && sw2 == 0x00)
+                    }
+                } catch (_: Exception) {
+                    // Tag moved before handshake completed; Flutter still auto-arms via UID.
+                } finally {
+                    try {
+                        isoDep.close()
+                    } catch (_: Exception) {}
+                }
+            }
+            if (isTapatanCard) {
+                val verifiedPayload = mapOf(
+                    "hasTag" to true,
+                    "uid" to uid,
+                    "isTapatanCard" to true,
+                    "detectedAtMs" to detectedAt,
+                )
+                runOnUiThread {
+                    latestPayload = verifiedPayload
+                    methodChannel?.invokeMethod("onNewCardTap", verifiedPayload)
+                }
+            }
+        }.start()
     }
 
     @Suppress("DEPRECATION")

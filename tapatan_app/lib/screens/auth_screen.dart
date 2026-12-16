@@ -507,10 +507,14 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           showToast(context, _nfcErrorNote!, isError: true);
           return;
         }
-        final isArmedOnChip = walletRecord?.isActiveNow() ?? false;
+        // Physical card tap directly signs in AND activates the card immediately
         await ref
             .read(userProvider.notifier)
-            .applyAuthenticatedAccount(authRes.account!, armed: isArmedOnChip);
+            .applyAuthenticatedAccount(authRes.account!, armed: true);
+        ref.read(userProvider.notifier).armCard(
+              syncedBalance: walletRecord?.balance,
+              walletSeq: walletRecord?.walletSeq,
+            );
         final reconciledSpend =
             (res['reconciledPosSpendCentavos'] as num?)?.toInt() ?? 0;
         if (reconciledSpend > 0 && walletRecord != null) {

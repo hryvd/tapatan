@@ -1,0 +1,72 @@
+{
+  "target": {
+    "concept": "Fitts’s law",
+    "title": "Keep the target still",
+    "description": "Let dock icons lift while their hit areas stay put.",
+    "principle": "Move the icon inside a fixed button. Give small artwork enough padding to reach comfortably.",
+    "exception": "In a dense dock, enlarge the spacing if hit areas would overlap.",
+    "source": "W3C · Target size",
+    "href": "https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html",
+    "check": "Trace the seam between buttons during the lift. Tap either side and verify only the intended item activates."
+  },
+  "reachable": {
+    "concept": "Input independence and tooltip timing",
+    "title": "Make every action reachable",
+    "description": "Add a photo to a calendar date with touch, keyboard or pointer.",
+    "principle": "Make the date actionable without hover. Name the action and date together. Return focus to that date after the picker closes.",
+    "exception": "Hover may reveal extra help. Let people move onto a tooltip, dismiss it and browse nearby hints without repeating the initial wait.",
+    "source": "W3C · Content on hover or focus",
+    "href": "https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus.html",
+    "check": "Use touch alone, then keyboard alone. Open the picker, cancel and check which date has focus."
+  },
+  "boundaries": {
+    "concept": "Rubber banding and scroll snap",
+    "title": "Make boundaries predictable",
+    "description": "Feel the limit as a destination snaps into place.",
+    "principle": "Give a little resistance at the ends. Snap to valid positions and provide tap and keyboard alternatives.",
+    "exception": "Leave continuous movement available for exploration, such as panning a map.",
+    "source": "W3C · Dragging movements",
+    "href": "https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html",
+    "check": "Reach both ends by drag, tap and keyboard. Cancel halfway and verify the starting order returns."
+  },
+  "validation": {
+    "concept": "Inline validation",
+    "title": "Help people fix errors",
+    "description": "Keep the error beside the field and preserve the rest of the form.",
+    "principle": "Associate the correction with its field. Preserve the email and role while someone fixes the address.",
+    "exception": "A service outage belongs at form level. Keep valid fields intact and explain how to try again.",
+    "source": "W3C · Form notifications",
+    "href": "https://www.w3.org/WAI/tutorials/forms/notifications/",
+    "check": "Submit an incomplete address. Correct it, verify the error clears and confirm the original role is still selected."
+  },
+  "acknowledge": {
+    "concept": "Change blindness and the Doherty threshold",
+    "title": "Acknowledge the action where it happened",
+    "description": "Show the difference between a tap and a saved star.",
+    "principle": "Respond at the control immediately. Show when the update is pending and announce the result without moving focus.",
+    "exception": "Reserve a success state for confirmed changes when duplicate actions could carry a cost.",
+    "source": "web.dev · Interaction responsiveness",
+    "href": "https://web.dev/articles/optimize-inp",
+    "check": "Delay the save and press twice while it’s pending. Check that one action commits and the final state matches the saved value."
+  },
+  "progress": {
+    "concept": "Goal gradient and labor illusion",
+    "title": "Show honest progress",
+    "description": "Compare an instant upload, a slow one and an interruption.",
+    "principle": "Show a percentage only for measurable work. Otherwise name the operation, such as “Checking file”, and update it when the real stage changes.",
+    "exception": "A skeleton can reserve a predictable layout. Let fast results appear immediately.",
+    "source": "Harvard Business School · Operational transparency",
+    "href": "https://www.hbs.edu/ris/Publication%20Files/Norton_Michael_The%20labor%20illusion%20How%20operational_f4269b70-3732-4fc4-8113-72d0c47533e0.pdf",
+    "check": "Interrupt an upload midway. Verify progress stops at the last confirmed amount and recovery remains available."
+  },
+  "outcome": {
+    "concept": "Peak–end rule and recovery",
+    "title": "End with a clear outcome",
+    "description": "Give success a receipt and failure a way forward.",
+    "principle": "Keep the transfer amount, recipient and result visible after the animation ends. Give a useful next action.",
+    "exception": "A timeout can leave the result unknown. Check the transfer status before offering another attempt.",
+    "source": "Nielsen Norman Group · User control and recovery",
+    "href": "https://www.nngroup.com/articles/ten-usability-heuristics/",
+    "check": "Simulate success, failure and a lost response. Can someone tell whether money moved and what to do next?"
+  }
+}

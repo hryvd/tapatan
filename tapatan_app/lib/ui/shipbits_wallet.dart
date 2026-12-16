@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
@@ -28,9 +29,9 @@ class ShipbitsWalletItem {
   });
 }
 
-/// Interactive circular-arc stitched leather wallet shared identically by
-/// both Home and Cards screens (zero open/close toggle; cards orbit smoothly
-/// along a circular radial arc above & around the pocket).
+/// Interactive frosted MagSafe sleeve wallet shared across Home (single large
+/// hero card) and Cards (smooth shrink-into-orbit multi-card wheel) with real
+/// blurred translucent glass pocket overlay.
 class ShipbitsWallet extends StatefulWidget {
   final List<ShipbitsWalletItem> cards;
   final int selectedIndex;
@@ -44,6 +45,8 @@ class ShipbitsWallet extends StatefulWidget {
   final Widget? pocketOverlay;
   final Widget? footerLeading;
   final bool showLeatherPicker;
+  final bool singleCardHero;
+  final bool animateFromHero;
 
   const ShipbitsWallet({
     super.key,
@@ -59,6 +62,8 @@ class ShipbitsWallet extends StatefulWidget {
     this.pocketOverlay,
     this.footerLeading,
     this.showLeatherPicker = true,
+    this.singleCardHero = false,
+    this.animateFromHero = false,
   });
 
   @override
@@ -70,6 +75,7 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
   late WalletLeatherFinish _localLeather;
   late final AnimationController _wheelCtrl;
   late final AnimationController _liftCtrl;
+  late final AnimationController _morphCtrl;
 
   double _dragAccumDx = 0;
 
@@ -100,6 +106,22 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
       vsync: this,
       value: widget.armed ? 1.0 : 0.0,
     );
+    _morphCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 480),
+      value: widget.animateFromHero ? 0.0 : 1.0,
+    );
+    if (widget.animateFromHero) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+        if (reduce) {
+          _morphCtrl.value = 1.0;
+        } else {
+          _morphCtrl.forward(from: 0.0);
+        }
+      });
+    }
   }
 
   double _shortestDelta(double from, int toIdx, int len) {
@@ -133,12 +155,21 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
     if (oldWidget.armed != widget.armed) {
       _drive(_liftCtrl, widget.armed ? 1.0 : 0.0, _liftSpring);
     }
+    if (!oldWidget.animateFromHero && widget.animateFromHero) {
+      final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      if (reduce) {
+        _morphCtrl.value = 1.0;
+      } else {
+        _morphCtrl.forward(from: 0.0);
+      }
+    }
   }
 
   @override
   void dispose() {
     _wheelCtrl.dispose();
     _liftCtrl.dispose();
+    _morphCtrl.dispose();
     super.dispose();
   }
 
@@ -161,7 +192,7 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
     if (len == 0) return;
     final safeIdx = idx.clamp(0, len - 1);
     final currentIdx = widget.selectedIndex.clamp(0, len - 1);
-    if (safeIdx == currentIdx) {
+    if (safeIdx == currentIdx || widget.singleCardHero) {
       widget.onTapSelected?.call();
       return;
     }
@@ -172,14 +203,14 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
   }
 
   void _onHorizontalDragStart(DragStartDetails _) {
-    if (widget.cards.length <= 1) return;
+    if (widget.cards.length <= 1 || widget.singleCardHero) return;
     _wheelCtrl.stop();
     _dragAccumDx = 0;
   }
 
   void _onHorizontalDragUpdate(DragUpdateDetails d, double availW) {
     final len = widget.cards.length;
-    if (len <= 1) return;
+    if (len <= 1 || widget.singleCardHero) return;
     _dragAccumDx += d.delta.dx;
     final stepPx = math.max(96.0, availW * 0.42);
     var nextVal = _wheelCtrl.value - d.delta.dx / stepPx;
@@ -191,7 +222,7 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
 
   void _onHorizontalDragEnd(DragEndDetails d, double availW) {
     final len = widget.cards.length;
-    if (len <= 1) return;
+    if (len <= 1 || widget.singleCardHero) return;
     final vx = d.velocity.pixelsPerSecond.dx;
     final curIdx = widget.selectedIndex.clamp(0, len - 1);
     int targetIdx;
@@ -232,33 +263,42 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
 
   @override
   Widget build(BuildContext context) {
-    final cards = widget.cards;
-    if (cards.isEmpty) {
+    final rawCards = widget.cards;
+    if (rawCards.isEmpty) {
       return const SizedBox.shrink();
     }
 
-    final safeSelected = widget.selectedIndex.clamp(0, cards.length - 1);
+    final rawSelected = widget.selectedIndex.clamp(0, rawCards.length - 1);
+    final cards = widget.singleCardHero
+        ? [rawCards[rawSelected]]
+        : rawCards;
+    final safeSelected = widget.singleCardHero ? 0 : rawSelected;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final availW =
             constraints.maxWidth.isFinite ? constraints.maxWidth : 340.0;
-        final pocketW = math.min(316.0, availW * 0.96);
-        final pocketH = pocketW * (250.0 / 454.0);
-        final backW = pocketW * 0.975;
-        final backH = pocketW * (344.0 / 442.0) * 0.86;
-
         final n = cards.length;
-        final cardW = n == 1
-            ? math.min(availW * 0.82, 272.0)
-            : math.min(availW * 0.56, 186.0);
+        final isHeroSingle = widget.singleCardHero || n == 1;
+
+        final pocketW = isHeroSingle
+            ? math.min(324.0, availW * 0.98)
+            : math.min(314.0, availW * 0.96);
+        final pocketH = pocketW * 0.50;
+        final backW = pocketW * 0.97;
+        final backH = pocketW * 0.69;
+
+        final cardW = widget.singleCardHero
+            ? math.min(availW * 0.90, 304.0)
+            : (n == 1
+                ? math.min(availW * 0.86, 286.0)
+                : math.min(availW * 0.56, 186.0));
         final cardH = cardW / 1.586;
 
-        // Height fits pocket + peeking focused card (higher lift when armed)
-        final maxFocusH = cardH * (n > 1 ? 1.08 : 1.0);
+        final maxFocusH = cardH * (n > 1 ? 1.12 : 1.0);
         final stageH = math.max(
           backH + 22.0,
-          pocketH * 0.74 + maxFocusH + (widget.armed ? 28.0 : 18.0),
+          pocketH * 0.68 + maxFocusH + (widget.armed ? 28.0 : 18.0),
         );
 
         final stepAngle = n <= 1
@@ -283,10 +323,19 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                 width: availW,
                 height: stageH,
                 child: AnimatedBuilder(
-                  animation: Listenable.merge([_wheelCtrl, _liftCtrl]),
+                  animation:
+                      Listenable.merge([_wheelCtrl, _liftCtrl, _morphCtrl]),
                   builder: (context, _) {
-                    final wheelPos = _wheelCtrl.value;
+                    final wheelPos =
+                        widget.singleCardHero ? 0.0 : _wheelCtrl.value;
                     final liftT = _liftCtrl.value.clamp(0.0, 1.15);
+                    final morphRaw =
+                        const Cubic(0.22, 1.0, 0.36, 1.0).transform(
+                      _morphCtrl.value.clamp(0.0, 1.0),
+                    );
+                    final isShrinkToOrbit =
+                        !widget.singleCardHero && n > 1 && widget.animateFromHero;
+                    final morphT = isShrinkToOrbit ? morphRaw : 1.0;
 
                     final visibleEntries = <({
                       int index,
@@ -310,7 +359,7 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                       alignment: Alignment.bottomCenter,
                       clipBehavior: Clip.none,
                       children: [
-                        // 1. Stitched back leather wall (RepaintBoundary cached)
+                        // 1. Backplate of frosted MagSafe sleeve (RepaintBoundary cached)
                         Positioned(
                           bottom: 4,
                           child: RepaintBoundary(
@@ -328,7 +377,7 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                           ),
                         ),
 
-                        // 2. Cards arrayed along a smooth circular orbit around the wallet
+                        // 2. Card(s) in single hero view or shrinking into circular multi-card orbit
                         for (final entry in visibleEntries)
                           Builder(builder: (_) {
                             final i = entry.index;
@@ -336,21 +385,42 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                             final dist = entry.absRel;
                             final item = cards[i];
 
-                            final theta = rel * stepAngle;
-                            final dx = math.sin(theta) * arcRadiusX;
-                            final circDrop = (1.0 - math.cos(theta)) * arcDropY;
+                            final theta = rel * stepAngle * morphT;
+                            final dx = math.sin(theta) * arcRadiusX * morphT;
+                            final circDrop =
+                                (1.0 - math.cos(theta)) * arcDropY * morphT;
                             final rotZ = theta * 0.62;
                             final focusFrac = (1.0 - dist).clamp(0.0, 1.0);
-                            final scale = n > 1
+                            final homeHeroRatio =
+                                (math.min(availW * 0.90, 304.0) / cardW)
+                                    .clamp(1.0, 1.48);
+                            final shrinkScale = isShrinkToOrbit
+                                ? lerpDouble(homeHeroRatio, 1.0, morphT)!
+                                : (widget.singleCardHero &&
+                                        widget.animateFromHero
+                                    ? lerpDouble(0.92, 1.0, morphRaw)!
+                                    : 1.0);
+                            final orbitScale = n > 1
                                 ? ((1.0 - dist * 0.14).clamp(0.68, 1.0) +
                                     focusFrac * 0.08)
                                 : 1.0;
-                            final focusLift = focusFrac * (12.0 + 18.0 * liftT);
-                            final bottom = (pocketH * 0.72 + focusLift - circDrop)
-                                .clamp(pocketH * 0.30, stageH - 20.0);
-                            final opacity = dist <= 1.55
+                            final scale =
+                                focusFrac > 0.5 ? orbitScale * shrinkScale : orbitScale;
+                            final focusLift = focusFrac *
+                                (widget.singleCardHero
+                                    ? (16.0 + 18.0 * liftT)
+                                    : (12.0 + 18.0 * liftT));
+                            final bottom =
+                                (pocketH * 0.66 + focusLift - circDrop)
+                                    .clamp(pocketH * 0.28, stageH - 20.0);
+                            final baseOpacity = dist <= 1.55
                                 ? 1.0
                                 : (1.0 - (dist - 1.55) * 0.65).clamp(0.0, 1.0);
+                            final siblingFade = isShrinkToOrbit &&
+                                    i != safeSelected
+                                ? morphT.clamp(0.0, 1.0)
+                                : 1.0;
+                            final opacity = baseOpacity * siblingFade;
                             final isCentered = i == safeSelected && dist < 0.35;
 
                             return Positioned(
@@ -388,8 +458,8 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                                                 boxShadow: [
                                                   BoxShadow(
                                                     color: isCentered
-                                                        ? T.op(T.teal, 0.26)
-                                                        : const Color(0x30091424),
+                                                        ? T.op(T.teal, 0.22)
+                                                        : const Color(0x28091424),
                                                     blurRadius:
                                                         isCentered ? 18 : 10,
                                                     offset: const Offset(0, 8),
@@ -415,7 +485,7 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                             );
                           }),
 
-                        // 3. Stitched front leather pocket + shared content slot
+                        // 3. Light frosted translucent blurred MagSafe front sleeve
                         Positioned(
                           bottom: 0,
                           child: SizedBox(
@@ -425,12 +495,26 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                               fit: StackFit.expand,
                               children: [
                                 IgnorePointer(
-                                  child: RepaintBoundary(
-                                    child: CustomPaint(
-                                      isComplex: true,
-                                      painter: _ShipbitsLeatherPainter(
-                                        front: true,
-                                        finish: _effectiveLeather,
+                                  child: CustomPaint(
+                                    painter: _MagSafeShadowPainter(),
+                                  ),
+                                ),
+                                IgnorePointer(
+                                  child: ClipPath(
+                                    clipper: const _MagSafePocketClipper(),
+                                    child: BackdropFilter(
+                                      filter: ImageFilter.blur(
+                                        sigmaX: 20,
+                                        sigmaY: 20,
+                                      ),
+                                      child: RepaintBoundary(
+                                        child: CustomPaint(
+                                          isComplex: true,
+                                          painter: _ShipbitsLeatherPainter(
+                                            front: true,
+                                            finish: _effectiveLeather,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -438,7 +522,7 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                                 if (widget.pocketOverlay != null)
                                   Padding(
                                     padding: const EdgeInsets.fromLTRB(
-                                        20, 26, 20, 16),
+                                        20, 26, 20, 14),
                                     child: widget.pocketOverlay!,
                                   ),
                               ],
@@ -471,7 +555,7 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(
-                                n > 1
+                                n > 1 && !widget.singleCardHero
                                     ? 'Swipe or tap a card along the arc ($n)'
                                     : 'Tap card to activate & pay',
                                 maxLines: 1,
@@ -538,12 +622,47 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
 }
 
 Color _finishBaseColor(WalletLeatherFinish f) => switch (f) {
-      WalletLeatherFinish.ocean => const Color(0xFF0E6472),
-      WalletLeatherFinish.obsidian => const Color(0xFF283244),
-      WalletLeatherFinish.brown => const Color(0xFF723E3A),
-      WalletLeatherFinish.blue => const Color(0xFF477EE6),
-      WalletLeatherFinish.tan => const Color(0xFFC97538),
+      WalletLeatherFinish.ocean => const Color(0xFFCDE9EE),
+      WalletLeatherFinish.obsidian => const Color(0xFFD6DEE8),
+      WalletLeatherFinish.brown => const Color(0xFFE5D4C6),
+      WalletLeatherFinish.blue => const Color(0xFFCCE1FA),
+      WalletLeatherFinish.tan => const Color(0xFFEEE1CA),
     };
+
+class _MagSafePocketClipper extends CustomClipper<Path> {
+  const _MagSafePocketClipper();
+
+  @override
+  Path getClip(Size size) {
+    final sx = size.width / 454.0;
+    final sy = size.height / 248.0;
+    final m = Matrix4.diagonal3Values(sx, sy, 1.0);
+    return _ShipbitsLeatherPainter._cachedPocketPath.transform(m.storage);
+  }
+
+  @override
+  bool shouldReclip(_MagSafePocketClipper oldClipper) => false;
+}
+
+class _MagSafeShadowPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 454.0;
+    final sy = size.height / 248.0;
+    canvas.save();
+    canvas.scale(sx, sy);
+    canvas.drawShadow(
+      _ShipbitsLeatherPainter._cachedPocketPath,
+      const Color(0x280B2438),
+      14,
+      true,
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_MagSafeShadowPainter oldDelegate) => false;
+}
 
 class _ShipbitsLeatherPainter extends CustomPainter {
   final bool front;
@@ -558,9 +677,9 @@ class _ShipbitsLeatherPainter extends CustomPainter {
   static final Path _cachedBackPath = _buildBackPath();
   static final Path _cachedPocketPath = _buildPocketPath();
   static final Path _cachedBackSeamDashed =
-      _prebuildDashedPath(_buildBackSeamPath(), 8.5, 6.0);
+      _prebuildDashedPath(_buildBackSeamPath(), 7.5, 6.0);
   static final Path _cachedPocketSeamDashed =
-      _prebuildDashedPath(_buildPocketSeamPath(), 8.5, 6.0);
+      _prebuildDashedPath(_buildPocketSeamPath(), 7.5, 6.0);
 
   Color _tint(Color base, double lightPercent) {
     if (lightPercent > 0) {
@@ -572,7 +691,7 @@ class _ShipbitsLeatherPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final vw = front ? 454.0 : 442.0;
-    final vh = front ? 266.0 : 344.0;
+    final vh = front ? 248.0 : 326.0;
     final sx = size.width / vw;
     final sy = size.height / vh;
 
@@ -583,62 +702,69 @@ class _ShipbitsLeatherPainter extends CustomPainter {
     final outline = front ? _cachedPocketPath : _cachedBackPath;
     final dashedSeam = front ? _cachedPocketSeamDashed : _cachedBackSeamDashed;
 
-    canvas.drawShadow(outline, const Color(0x48091424), front ? 10 : 14, true);
+    if (!front) {
+      canvas.drawShadow(outline, const Color(0x220B2438), 14, true);
+    }
 
-    final hidePaint = Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(-0.86, -0.96),
-        radius: 1.65,
-        colors: [
-          _tint(base, front ? 0.16 : 0.04),
-          base,
-          _tint(base, front ? -0.22 : -0.40),
-        ],
-        stops: const [0.0, 0.46, 1.0],
-      ).createShader(Rect.fromLTWH(0, 0, vw, vh));
-    canvas.drawPath(outline, hidePaint);
-
-    final edgePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4.6
+    // Translucent light frosted Ceramic / MagSafe body so cards blur smoothly underneath
+    final glassPaint = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
-        end: const Alignment(-0.4, 1.0),
-        colors: [
-          _tint(base, -0.38),
-          _tint(base, -0.14),
-          _tint(base, -0.56),
-        ],
-        stops: const [0.0, 0.42, 1.0],
+        end: Alignment.bottomRight,
+        colors: front
+            ? [
+                _tint(base, 0.56).withValues(alpha: 0.72),
+                base.withValues(alpha: 0.76),
+                _tint(base, -0.06).withValues(alpha: 0.80),
+              ]
+            : [
+                _tint(base, 0.48).withValues(alpha: 0.86),
+                base.withValues(alpha: 0.90),
+                _tint(base, -0.08).withValues(alpha: 0.92),
+              ],
+        stops: const [0.0, 0.52, 1.0],
       ).createShader(Rect.fromLTWH(0, 0, vw, vh));
-    canvas.drawPath(outline, edgePaint);
+    canvas.drawPath(outline, glassPaint);
 
-    canvas.save();
-    canvas.translate(0, 1);
+    // Subtle light specular top edge without harsh stroke
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0
       ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomLeft,
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
         colors: [
-          _tint(base, 0.80).withValues(alpha: 0.48),
-          _tint(base, 0.60).withValues(alpha: 0.14),
-          _tint(base, -0.78).withValues(alpha: 0.40),
+          Colors.white.withValues(alpha: 0.84),
+          Colors.white.withValues(alpha: 0.28),
+          _tint(base, -0.22).withValues(alpha: 0.20),
         ],
-        stops: const [0.0, 0.48, 1.0],
+        stops: const [0.0, 0.45, 1.0],
       ).createShader(Rect.fromLTWH(0, 0, vw, vh));
     canvas.drawPath(outline, rimPaint);
-    canvas.restore();
 
+    // Whisper-subtle dashed MagSafe perimeter saddle stitch
     canvas.drawPath(
       dashedSeam,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.9
+        ..strokeWidth = 1.35
         ..strokeCap = StrokeCap.round
-        ..color = _tint(base, 0.65).withValues(alpha: 0.54),
+        ..color = _tint(base, -0.24).withValues(alpha: 0.24),
     );
+
+    // Faint embossed MagSafe alignment silhouette in lower-center of front sleeve
+    if (front) {
+      final ringPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..color = Colors.white.withValues(alpha: 0.34);
+      canvas.drawCircle(const Offset(227, 134), 34, ringPaint);
+      canvas.drawLine(
+        const Offset(227, 178),
+        const Offset(227, 198),
+        ringPaint..strokeCap = StrokeCap.round,
+      );
+    }
 
     canvas.restore();
   }
@@ -663,47 +789,46 @@ class _ShipbitsLeatherPainter extends CustomPainter {
   static Path _buildBackPath() => Path()
     ..addRRect(
       RRect.fromRectAndRadius(
-        const Rect.fromLTWH(3, 3, 436, 338),
-        const Radius.circular(43),
+        const Rect.fromLTWH(3, 3, 436, 320),
+        const Radius.circular(42),
       ),
     );
 
   static Path _buildBackSeamPath() => Path()
     ..addRRect(
       RRect.fromRectAndRadius(
-        const Rect.fromLTWH(14, 14, 414, 316),
+        const Rect.fromLTWH(14, 14, 414, 298),
         const Radius.circular(32),
       ),
     );
 
+  /// Clean Apple MagSafe wallet sleeve contour with a gentle concave thumb-notch dip at top center.
   static Path _buildPocketPath() => Path()
-    ..moveTo(4, 77)
-    ..quadraticBezierTo(3, 31, 49, 31)
-    ..lineTo(113, 31)
-    ..cubicTo(137, 31, 137, 3, 164, 3)
-    ..lineTo(291, 3)
-    ..cubicTo(318, 3, 318, 31, 342, 31)
-    ..lineTo(406, 31)
-    ..quadraticBezierTo(452, 31, 450, 77)
-    ..lineTo(445, 218)
-    ..quadraticBezierTo(443, 263, 398, 263)
-    ..lineTo(55, 263)
-    ..quadraticBezierTo(10, 263, 9, 218)
+    ..moveTo(6, 36)
+    ..quadraticBezierTo(6, 8, 36, 8)
+    ..lineTo(148, 8)
+    ..cubicTo(176, 8, 184, 34, 227, 34)
+    ..cubicTo(270, 34, 278, 8, 306, 8)
+    ..lineTo(418, 8)
+    ..quadraticBezierTo(448, 8, 448, 36)
+    ..lineTo(444, 202)
+    ..quadraticBezierTo(442, 244, 400, 244)
+    ..lineTo(54, 244)
+    ..quadraticBezierTo(12, 244, 10, 202)
     ..close();
 
   static Path _buildPocketSeamPath() => Path()
-    ..moveTo(16, 78)
-    ..quadraticBezierTo(15, 44, 49, 44)
-    ..lineTo(114, 44)
-    ..cubicTo(143, 44, 144, 16, 165, 16)
-    ..lineTo(290, 16)
-    ..cubicTo(311, 16, 312, 44, 341, 44)
-    ..lineTo(405, 44)
-    ..quadraticBezierTo(439, 44, 438, 78)
-    ..lineTo(433, 217)
-    ..quadraticBezierTo(431, 251, 397, 251)
-    ..lineTo(56, 251)
-    ..quadraticBezierTo(22, 251, 21, 217)
+    ..moveTo(16, 40)
+    ..quadraticBezierTo(16, 18, 38, 18)
+    ..lineTo(144, 18)
+    ..cubicTo(172, 18, 182, 44, 227, 44)
+    ..cubicTo(272, 44, 282, 18, 310, 18)
+    ..lineTo(416, 18)
+    ..quadraticBezierTo(438, 18, 438, 40)
+    ..lineTo(434, 199)
+    ..quadraticBezierTo(432, 234, 398, 234)
+    ..lineTo(56, 234)
+    ..quadraticBezierTo(22, 234, 20, 199)
     ..close();
 
   @override

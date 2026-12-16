@@ -1085,14 +1085,10 @@ void main() {
         ),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
 
-    expect(find.text('Activate BPI Savings?'), findsOneWidget);
-    expect(container.read(userProvider).cardArmed, isFalse);
-
-    await tester.tap(find.text('Activate Card'));
-    await tester.pump(const Duration(milliseconds: 250));
-
+    // Card tap payload immediately activates the active card without extra tap
     expect(container.read(userProvider).cardArmed, isTrue);
     expect(container.read(userProvider).activeCardId, 'card-bpi');
     expect(find.text('BPI Savings Active'), findsOneWidget);
@@ -1100,6 +1096,17 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getInt(UserNotifier.kPrefsArmedUntil) ?? 0, greaterThan(0));
     expect(prefs.getString(UserNotifier.kPrefsArmedCardId), 'card-bpi');
+
+    // User can quietly deactivate and re-arm manually from the popup if needed
+    await tester.tap(find.text('Deactivate'));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(container.read(userProvider).cardArmed, isFalse);
+    expect(find.text('Activate BPI Savings?'), findsOneWidget);
+
+    await tester.tap(find.text('Activate Card'));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(container.read(userProvider).cardArmed, isTrue);
+    expect(find.text('BPI Savings Active'), findsOneWidget);
 
     // HomeScreen uses smaller calm bell & lock buttons (<= 32px)
     await tester.pumpWidget(

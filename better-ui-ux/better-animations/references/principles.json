@@ -1,0 +1,82 @@
+{
+  "repeat": {
+    "concept": "Frequency and direct feedback",
+    "title": "Skip motion that slows repetition",
+    "description": "Keep the active track in step with every arrow press.",
+    "principle": "People stop pressing when the highlight reaches their choice. Keep it in sync with the active row while filtering.",
+    "exception": "An entrance can orient someone on first open. Skip the replay on each keystroke.",
+    "source": "Emil Kowalski · Good vs great animations",
+    "href": "https://emilkowal.ski/ui/good-vs-great-animations",
+    "check": "Hold an arrow key, release and press Enter immediately. Did the highlighted row win?"
+  },
+  "timing": {
+    "concept": "Duration and easing",
+    "title": "Match timing to the action",
+    "description": "Feel how an entrance, a move and an exit pick up speed.",
+    "principle": "Ease out as a surface arrives, ease both ends between visible stops and let an object accelerate offscreen.",
+    "exception": "A return to a visible trigger needs a gentle stop. Direct manipulation follows the pointer.",
+    "source": "Carbon · Motion",
+    "href": "https://carbondesignsystem.com/elements/motion/overview/",
+    "check": "Open, switch and dismiss quickly. Each command should take effect even while the previous move is settling."
+  },
+  "origin": {
+    "concept": "Origin awareness",
+    "title": "Open from the trigger",
+    "description": "Anchor the menu to its button, even when it opens upward.",
+    "principle": "Choose the pivot after placement. A menu above its trigger should grow from the bottom edge so the gap stays still.",
+    "exception": "With reduced motion, go directly to the final position.",
+    "source": "Emil Kowalski · Practical animation tips",
+    "href": "https://emilkowal.ski/ui/7-practical-animation-tips",
+    "check": "Open near the top and bottom of the viewport. Does the same gap hold through both entrances?"
+  },
+  "continuity": {
+    "concept": "Shared elements and morphing",
+    "title": "Keep the same object in view",
+    "description": "Follow a search field as it grows into a city picker.",
+    "principle": "Keep the search icon in view as the field expands. Let the frame change shape while the icon keeps its proportions.",
+    "exception": "Use a short fade or immediate swap between unrelated states.",
+    "source": "Apple · Designing fluid interfaces",
+    "href": "https://developer.apple.com/videos/play/wwdc2018/803/",
+    "check": "Inspect both directions halfway through. Is there one round lens, a readable label and a visible focus cue?"
+  },
+  "values": {
+    "concept": "Rolling numbers and in-place swaps",
+    "title": "Update values in place",
+    "description": "Roll the digits and keep the unit and copy action still.",
+    "principle": "Reserve the widest expected value. Roll changed digits, swap icons in a fixed box and expose one current value to assistive technology.",
+    "exception": "Fast feeds often read better with instant replacement. Skip announcing intermediate frames.",
+    "source": "W3C · Status messages",
+    "href": "https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html",
+    "check": "Switch between 99 and 100. Do the unit and copy button stay put? Inspect the accessible reading."
+  },
+  "groups": {
+    "concept": "Staggering and choreography",
+    "title": "Guide attention in groups",
+    "description": "Let a long inbox arrive as quickly as a short one.",
+    "principle": "Stagger the first few arrivals in reading order. Cap the total delay so the list stays usable at any length.",
+    "exception": "On refresh, leave existing rows still and highlight only what changed.",
+    "source": "Carbon · Motion choreography",
+    "href": "https://carbondesignsystem.com/elements/motion/overview/",
+    "check": "Compare three items with thirty. Can you act on the last visible row immediately in both?"
+  },
+  "weight": {
+    "concept": "Anticipation, arcs and squash and stretch",
+    "title": "Show weight with restraint",
+    "description": "Use lift, tilt and shadow to make a ticket feel held.",
+    "principle": "Compress slightly on contact. Widen the shadow as the ticket lifts. Let the pull direction determine the tilt.",
+    "exception": "A change in tone often suffices for a frequently pressed button.",
+    "source": "Emil Kowalski · Press feedback",
+    "href": "https://emilkowal.ski/ui/7-practical-animation-tips",
+    "check": "Hold, move outside and cancel. Does the ticket settle intact with its target in the original position?"
+  },
+  "interrupt": {
+    "concept": "Interruptible motion",
+    "title": "Let motion change direction",
+    "description": "Reverse an expanding panel from wherever it is now.",
+    "principle": "Retarget from the visible pose. Discard old completion callbacks so an earlier exit cannot hide a reopened panel.",
+    "exception": "A visual reversal leaves committed work intact. Reopening should never resubmit a request.",
+    "source": "Apple · Interruptible interactions",
+    "href": "https://developer.apple.com/videos/play/wwdc2018/803/",
+    "check": "Toggle three times during one entrance. Do position, focus and expanded state agree with the last input?"
+  }
+}

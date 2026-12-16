@@ -304,7 +304,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Require high-security OTP verification at or above ₱${threshold.toStringAsFixed(0)}',
+                          'Require physical JCOP4 card tap (replaces Email OTP) at or above ₱${threshold.toStringAsFixed(0)}',
                           style: T.text(11, color: T.inkSub),
                         ),
                         const SizedBox(height: 8),

@@ -1878,7 +1878,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
       {'tier': 'Micro', 'amt': '< ₱100', 'auth': 'Tap-and-go (zero-PIN)', 'c': T.teal},
       {'tier': 'Low', 'amt': '₱100–₱500', 'auth': 'Card tap (counter check)', 'c': T.skyDeep},
       {'tier': 'Medium', 'amt': '₱500–₱5000', 'auth': 'Card + on-card PIN verify', 'c': T.amberText},
-      {'tier': 'High', 'amt': '> ₱5000', 'auth': 'Card + PIN + OTP auth', 'c': T.red500},
+      {'tier': 'High', 'amt': '> ₱5000', 'auth': 'JCOP4 Hardware Card + PIN (No Email OTP)', 'c': T.red500},
     ];
 
     return Column(

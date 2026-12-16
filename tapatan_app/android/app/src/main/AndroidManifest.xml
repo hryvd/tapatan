@@ -39,9 +39,11 @@
         <activity
             android:name=".CardTapPopupActivity"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleInstance"
             android:taskAffinity="com.sare.secure_nfc_pay.nfc_popup"
             android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
             android:theme="@style/TapPopupTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
@@ -50,14 +52,14 @@
                 android:name="io.flutter.embedding.android.NormalTheme"
                 android:resource="@style/TapPopupTheme"
                 />
-            <intent-filter>
+            <intent-filter android:priority="1000">
                 <action android:name="android.nfc.action.TECH_DISCOVERED" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <meta-data
                 android:name="android.nfc.action.TECH_DISCOVERED"
                 android:resource="@xml/nfc_tech_filter" />
-            <intent-filter>
+            <intent-filter android:priority="1000">
                 <action android:name="android.nfc.action.NDEF_DISCOVERED" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="tapatan" />

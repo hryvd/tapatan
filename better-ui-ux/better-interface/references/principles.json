@@ -1,0 +1,52 @@
+{
+  "familiar": {
+    "concept": "Jakob’s law",
+    "title": "Use familiar controls",
+    "description": "Make a setting look editable before anyone touches it.",
+    "principle": "Use the product’s existing picker. Line up the current value and chevron with neighboring settings, leaving the row label visible.",
+    "exception": "For read-only permissions, omit the chevron. It would promise an action people can’t take.",
+    "source": "Nielsen Norman Group · Consistency",
+    "href": "https://www.nngroup.com/articles/ten-usability-heuristics/",
+    "check": "Before opening the picker, can someone tell what is selected and whether they can change it?"
+  },
+  "recognition": {
+    "concept": "Recognition over recall",
+    "title": "Make choices recognizable",
+    "description": "Show what each role allows while someone chooses access.",
+    "principle": "A pencil can mean “edit this setting” or “give editing rights.” Pair the role name with a brief permission summary inside the picker.",
+    "exception": "For a familiar action like closing a dialog, an icon with an accessible name may be enough.",
+    "source": "Nielsen Norman Group · Usability heuristics",
+    "href": "https://www.nngroup.com/articles/ten-usability-heuristics/",
+    "check": "Can a first-time visitor explain what each role grants without leaving the picker?"
+  },
+  "disclosure": {
+    "concept": "Chunking, Hick’s law and working memory",
+    "title": "Reveal detail when it helps",
+    "description": "Show the storage total first. Unfold cleanup options on demand.",
+    "principle": "Keep totals visible. Expand the selected category in place and show the files and space its cleanup action affects.",
+    "exception": "Keep required choices, fees and consequences visible before commitment.",
+    "source": "Nielsen Norman Group · Progressive disclosure",
+    "href": "https://www.nngroup.com/articles/progressive-disclosure/",
+    "check": "Can someone check remaining space with all rows closed, then expand Photos and predict exactly what will change?"
+  },
+  "priority": {
+    "concept": "Von Restorff effect",
+    "title": "Make priority obvious",
+    "description": "Give the price, billing period and decision a clear reading order.",
+    "principle": "Keep the price, unit and billing terms close. Give the actions their own space below. Use size and weight to guide reading order.",
+    "exception": "Two equally valid choices can carry equal weight. Keep a decline action readable, even when another action is primary.",
+    "source": "W3C · Use of color",
+    "href": "https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html",
+    "check": "View the screen in grayscale and at a glance. Identify the main action, its cost and a way to decline without reading every line."
+  },
+  "reflow": {
+    "concept": "Aesthetic–usability effect and reflow",
+    "title": "Keep the layout useful under stress",
+    "description": "Give long titles room to wrap without pushing actions away.",
+    "principle": "Reserve room for the action. Let titles wrap and move the controls below when the row becomes cramped.",
+    "exception": "Truncate supporting text only if people can reveal it in full. Preserve the words that distinguish similar results.",
+    "source": "W3C · Reflow",
+    "href": "https://www.w3.org/WAI/WCAG22/Understanding/reflow.html",
+    "check": "Try the longest realistic translation at 320 CSS pixels and at 200% text zoom. Check the empty state and confirm the trailing action still fits and takes focus."
+  }
+}

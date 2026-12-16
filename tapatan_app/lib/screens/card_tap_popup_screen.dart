@@ -43,6 +43,9 @@ class _CardTapPopupScreenState extends ConsumerState<CardTapPopupScreen>
 
   late final AnimationController _sheetCtrl;
   String _tappedUid = '';
+  bool _hasTag = false;
+  bool _hydrated = false;
+  bool _autoActivated = false;
   bool _syncingChip = false;
   bool _syncedToChip = false;
   String? _statusNote;
@@ -91,9 +94,30 @@ class _CardTapPopupScreenState extends ConsumerState<CardTapPopupScreen>
 
   void _applyPayload(Map<String, dynamic> map) {
     final uid = (map['uid'] ?? '').toString().trim();
-    if (uid.isNotEmpty && mounted) {
-      setState(() => _tappedUid = uid);
+    final hasTag = map['hasTag'] == true || uid.isNotEmpty;
+    if (mounted && (uid.isNotEmpty || hasTag)) {
+      setState(() {
+        if (uid.isNotEmpty) _tappedUid = uid;
+        if (hasTag) _hasTag = true;
+      });
     }
+    if (hasTag &&
+        _hydrated &&
+        mounted &&
+        !ref.read(userProvider).cardArmed &&
+        !_autoActivated) {
+      _autoActivated = true;
+      unawaited(_autoActivateCurrentCard());
+    }
+  }
+
+  Future<void> _autoActivateCurrentCard() async {
+    if (!mounted) return;
+    final user = ref.read(userProvider);
+    final cardMeta = ref.read(walletCardMetaProvider);
+    final cards = resolveWalletCards(user, cardMeta);
+    final activeIdx = resolveActiveCardIndex(cards, user.activeCardId);
+    await _activateSelectedCard(cards[activeIdx]);
   }
 
   Future<void> _bootstrapPopup() async {
@@ -126,6 +150,14 @@ class _CardTapPopupScreenState extends ConsumerState<CardTapPopupScreen>
     }
     if (mounted) {
       await ref.read(walletCardMetaProvider.notifier).reload();
+    }
+    _hydrated = true;
+    if (_hasTag &&
+        mounted &&
+        !ref.read(userProvider).cardArmed &&
+        !_autoActivated) {
+      _autoActivated = true;
+      await _autoActivateCurrentCard();
     }
   }
 
@@ -288,13 +320,17 @@ class _CardTapPopupScreenState extends ConsumerState<CardTapPopupScreen>
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(30),
                     child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                      filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
                       child: Container(
                         width: double.infinity,
                         padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.94),
+                          color: Colors.white.withValues(alpha: 0.86),
                           borderRadius: BorderRadius.circular(30),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.92),
+                            width: 1.2,
+                          ),
                           boxShadow: T.strongShadow,
                         ),
                         child: Column(
@@ -551,9 +587,35 @@ class _CardTapPopupScreenState extends ConsumerState<CardTapPopupScreen>
                                   ),
                                   const SizedBox(height: 8),
                                   Center(
-                                    child: LinkText(
-                                      'Done · Return to Home',
-                                      onTap: _dismiss,
+                                    child: Wrap(
+                                      spacing: 14,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      alignment: WrapAlignment.center,
+                                      children: [
+                                        LinkText(
+                                          'Deactivate',
+                                          onTap: () {
+                                            ref
+                                                .read(userProvider.notifier)
+                                                .disarmCard();
+                                            setState(() {
+                                              _autoActivated = false;
+                                              _syncedToChip = false;
+                                              _statusNote = null;
+                                            });
+                                          },
+                                        ),
+                                        Text(
+                                          '·',
+                                          style: T.text(12,
+                                              color: T.inkSubtle),
+                                        ),
+                                        LinkText(
+                                          'Done · Return to Home',
+                                          onTap: _dismiss,
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],

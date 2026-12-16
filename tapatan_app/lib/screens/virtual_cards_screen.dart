@@ -533,6 +533,8 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                   selectedIndex: safeIdx,
                   armed: user.cardArmed,
                   leather: leather,
+                  singleCardHero: false,
+                  animateFromHero: true,
                   onLeatherChanged: (f) =>
                       ref.read(walletLeatherProvider.notifier).setFinish(f),
                   onSelectCard: (nextIdx) =>
@@ -598,7 +600,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                               style: T.mono(
                                 9.5,
                                 w: T.w700,
-                                color: T.white(.82),
+                                color: user.cardArmed ? T.tealPressed : T.inkSub,
                               ).copyWith(letterSpacing: 0.6),
                             ),
                             const SizedBox(height: 3),
@@ -609,7 +611,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                               style: T.text(
                                 19,
                                 w: T.w800,
-                                color: Colors.white,
+                                color: T.ink,
                               ).copyWith(letterSpacing: -0.4, height: 1.08),
                             ),
                             const SizedBox(height: 4),
@@ -620,7 +622,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                               style: T.mono(
                                 9.5,
                                 w: T.w600,
-                                color: T.white(.74),
+                                color: T.inkSub,
                               ).copyWith(letterSpacing: 0.5),
                             ),
                           ],
@@ -635,12 +637,16 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                           height: 42,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: T.white(.22),
-                            border: Border.all(color: T.white(.42), width: 1),
+                            color: Colors.white.withValues(alpha: 0.72),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.92),
+                              width: 1.2,
+                            ),
+                            boxShadow: T.pillShadow,
                           ),
                           child: const Icon(
                             LucideIcons.plus,
-                            color: Colors.white,
+                            color: T.ink,
                             size: 19,
                           ),
                         ),

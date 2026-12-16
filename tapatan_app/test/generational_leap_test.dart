@@ -4,15 +4,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:secure_nfc_pay/main.dart';
 import 'package:secure_nfc_pay/providers/user_provider.dart';
 import 'package:secure_nfc_pay/providers/wallet_cards_provider.dart';
 import 'package:secure_nfc_pay/screens/analytics_screen.dart';
+import 'package:secure_nfc_pay/screens/auth_screen.dart';
+import 'package:secure_nfc_pay/screens/card_tap_popup_screen.dart';
 import 'package:secure_nfc_pay/screens/home_screen.dart';
 import 'package:secure_nfc_pay/screens/nfc_flow_screen.dart';
 import 'package:secure_nfc_pay/screens/profile_screen.dart';
 import 'package:secure_nfc_pay/screens/virtual_cards_screen.dart';
 import 'package:secure_nfc_pay/services/account_backend_service.dart';
 import 'package:secure_nfc_pay/services/generational_features.dart';
+import 'package:secure_nfc_pay/ui/shipbits_wallet.dart';
 import 'package:secure_nfc_pay/ui/widgets.dart';
 
 void main() {
@@ -354,14 +358,28 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 300));
 
-        // 1. Personal <-> Business toggle flips workspace cleanly
+        // 0. Home shows only 1 large singleCardHero MagSafe card & calm strip
+        final homeWallet = tester.widget<ShipbitsWallet>(find.byType(ShipbitsWallet));
+        expect(homeWallet.singleCardHero, isTrue);
+        expect(homeWallet.cards.length, 1);
+        expect(find.textContaining('Personal · Ready'), findsOneWidget);
+
+        // 1. Open Workspace & Tools sheet -> flip Personal <-> Business cleanly
+        await tester.tap(find.textContaining('Personal · Ready'));
+        await tester.pumpAndSettle();
+        expect(find.text('Workspace & Tools'), findsOneWidget);
         expect(find.text('Business'), findsOneWidget);
         await tester.tap(find.text('Business'));
         await tester.pump(const Duration(milliseconds: 200));
+        await tester.tapAt(Offset(vp.width / 2, 40));
+        await tester.pumpAndSettle();
         expect(find.textContaining('BIZ ·'), findsOneWidget);
+        expect(find.textContaining('Business · Ready'), findsOneWidget);
 
-        // 2. Express Transit Gate sheet turns on PHP 300 daily cap
-        await tester.tap(find.text('Express · Off'));
+        // 2. Express Gate opens from Workspace & Tools and turns on PHP 300 daily cap
+        await tester.tap(find.textContaining('Business · Ready'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Express Gate'));
         await tester.pumpAndSettle();
         expect(find.text('Express Micro-Slot'), findsOneWidget);
         await tester.tap(find.byType(Switch).first);
@@ -370,16 +388,12 @@ void main() {
         await tester.pump(const Duration(milliseconds: 150));
         await tester.tapAt(Offset(vp.width / 2, 40));
         await tester.pumpAndSettle();
-        expect(find.text('Express · ₱300'), findsOneWidget);
+        expect(find.textContaining('Business · Ready · Express'), findsOneWidget);
 
-        await tester.scrollUntilVisible(
-          find.text('Tap-to-Split'),
-          150,
-          scrollable: find.byType(Scrollable).first,
-        );
-        expect(find.text('₱300.00 left'), findsOneWidget);
-
-        // 3. Tap-to-Split sheet calculates per-person offline shares live
+        // 3. Re-open Workspace & Tools -> Express status + Tap-to-Split offline shares
+        await tester.tap(find.textContaining('Business · Ready · Express'));
+        await tester.pumpAndSettle();
+        expect(find.text('₱300.00 left · Cap ₱300.00'), findsOneWidget);
         await tester.tap(find.text('Tap-to-Split'));
         await tester.pumpAndSettle();
         expect(find.text('PER-PERSON SHARE'), findsOneWidget);
@@ -559,7 +573,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('NfcFlowScreen honors configurable Adaptive CNN-LSTM highRiskThreshold', (tester) async {
+    testWidgets('NfcFlowScreen honors configurable Adaptive CNN-LSTM highRiskThreshold without Email OTP', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -577,12 +591,44 @@ void main() {
       await tester.tap(find.text('₱1200'));
       await tester.pump();
       expect(
-        find.text('Elevated Tier · Requires Card PIN (≥ ₱500)'),
+        find.text('Elevated Tier · Requires Card or PIN (≥ ₱500)'),
         findsOneWidget,
       );
+      expect(find.textContaining('Email OTP'), findsNothing);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          key: ValueKey('high-1000'),
+          home: NfcFlowScreen(
+            cardId: 'CARD_ADAPTIVE_01',
+            highRiskThreshold: 1000.0,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('₱1200'));
+      await tester.pump();
+      expect(
+        find.text('High-Value Tier · JCOP4 Card Step-Up (No Email OTP, ≥ ₱1000)'),
+        findsOneWidget,
+      );
+
       await tester.tap(find.text('Pay with PIN'));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('Enter 6-digit PIN'), findsOneWidget);
+      expect(find.text('Enter 6-digit PIN · Step 1 of 2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('BantayApp routes /nfc-quick-activate directly to CardTapPopupScreen (not AuthScreen)', (tester) async {
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: BantayApp(initialRouteOverride: '/nfc-quick-activate'),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.byType(CardTapPopupScreen), findsOneWidget);
+      expect(find.byType(AuthScreen), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

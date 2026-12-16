@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../providers/user_provider.dart';
 import '../services/account_backend_service.dart';
@@ -19,7 +18,6 @@ enum FlowStep {
   idle,
   amount,
   pin,
-  otp,
   authenticating,
   writing,
   ready,
@@ -67,7 +65,6 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
   FlowStep _step = FlowStep.idle;
   String _amountStr = '';
   String _pinStr = '';
-  String _otpStr = '';
   String _errorMsg = '';
   TokenPayload? _payload;
 
@@ -85,10 +82,8 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
   static const double microThreshold = 100.0;
   static const double mediumThreshold = 500.0;
   static const double highThreshold = 1000.0;
-  static const String _generatedOtp = '123456';
 
   final TextEditingController _amountCtrl = TextEditingController();
-  final TextEditingController _otpCtrl = TextEditingController();
 
   static const _apduLines = [
     'Connecting to card',
@@ -131,7 +126,6 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
     _retryTimer?.cancel();
     _apduTimer?.cancel();
     _amountCtrl.dispose();
-    _otpCtrl.dispose();
     NfcService.stopSession();
     super.dispose();
   }
@@ -193,14 +187,8 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
         _errorMsg = '';
         _step = FlowStep.pin;
       });
-    } else if (_authLevel() == 'high') {
-      setState(() {
-        _otpStr = '';
-        _errorMsg = '';
-        _step = FlowStep.otp;
-      });
     } else {
-      // Card OR PIN, not both: card tap proceeds directly without PIN.
+      // Physical JCOP4 card tap replaces Email OTP across every spend tier.
       _startWriteFlow();
     }
   }
@@ -225,23 +213,12 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
       }
     }
     if (_authLevel() == 'high') {
-      setState(() {
-        _otpStr = '';
-        _errorMsg = '';
-        _step = FlowStep.otp;
-      });
+      // High-value payments step up to a physical JCOP4 card tap (zero Email OTP).
+      _startWriteFlow();
     } else {
       // Card OR PIN, not both: verified 6-digit PIN completes payment without card tap.
       await _completeWriteSuccess();
     }
-  }
-
-  void _handleOtpNext() {
-    if (_otpStr.trim() != _generatedOtp) {
-      setState(() => _errorMsg = 'Verification code does not match. Please try again.');
-      return;
-    }
-    _startWriteFlow();
   }
 
   Future<void> _completeWriteSuccess() async {
@@ -337,13 +314,11 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
     _retryTimer?.cancel();
     _apduTimer?.cancel();
     _amountCtrl.clear();
-    _otpCtrl.clear();
     setState(() {
       _step = FlowStep.amount;
       _payload = null;
       _amountStr = '';
       _pinStr = '';
-      _otpStr = '';
       _errorMsg = '';
       _pinRetriesLeft = -1;
       _writeCompleted = false;
@@ -361,11 +336,10 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Steps amount / pin / otp appear as crisp liquid-glass bottom sheet
+    // Steps amount / pin appear as crisp liquid-glass bottom sheet
     if (_step == FlowStep.idle ||
         _step == FlowStep.amount ||
-        _step == FlowStep.pin ||
-        _step == FlowStep.otp) {
+        _step == FlowStep.pin) {
       return Material(
         type: MaterialType.transparency,
         child: Container(
@@ -422,10 +396,8 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
                   const SizedBox(height: 16),
                   if (_step == FlowStep.amount || _step == FlowStep.idle)
                     _buildAmountSheetBody()
-                  else if (_step == FlowStep.pin)
-                    _buildPinSheetBody()
                   else
-                    _buildOtpSheetBody(),
+                    _buildPinSheetBody(),
                 ],
               ),
             ),
@@ -528,8 +500,8 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
         : _amount < mediumThreshold
             ? 'Standard Tap · No PIN required (< ₱500)'
             : _amount < adaptiveHigh
-                ? 'Elevated Tier · Requires Card PIN (≥ ₱500)'
-                : 'High-Value Tier · Card PIN + Email OTP (≥ ₱${adaptiveHigh.toStringAsFixed(0)})';
+                ? 'Elevated Tier · Requires Card or PIN (≥ ₱500)'
+                : 'High-Value Tier · JCOP4 Card Step-Up (No Email OTP, ≥ ₱${adaptiveHigh.toStringAsFixed(0)})';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -682,58 +654,6 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
         ),
         const SizedBox(height: 12),
         Btn.text('Back', variant: BtnVariant.glass, onTap: _reset),
-      ],
-    );
-  }
-
-  Widget _buildOtpSheetBody() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'High-value payment detected (≥ ₱1,000). Enter the 6-digit verification code sent to your email.',
-          style: T.text(12, color: T.inkMuted),
-        ),
-        const SizedBox(height: 12),
-        Field(
-          label: 'Email OTP (Step 2 of 2)',
-          mono: true,
-          controller: _otpCtrl,
-          hint: '••••••',
-          maxLength: 6,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          onChanged: (v) => setState(() {
-            _otpStr = v;
-            _errorMsg = '';
-          }),
-        ),
-        if (_errorMsg.isNotEmpty)
-          Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: const Color(0x1AE11D48),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              humanizeError(_errorMsg),
-              style: T.text(12, w: T.w600, color: const Color(0xFFBE123C)),
-            ),
-          ),
-        Row(
-          children: [
-            Btn.text('Cancel', variant: BtnVariant.glass, onTap: _reset),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Btn.text(
-                'Verify OTP & Tap',
-                disabled: _otpStr.length < 6,
-                onTap: _handleOtpNext,
-              ),
-            ),
-          ],
-        ),
       ],
     );
   }

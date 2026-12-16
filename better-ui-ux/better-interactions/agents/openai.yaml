@@ -1,0 +1,4 @@
+interface:
+  display_name: "Better Interactions"
+  short_description: "Refine input, focus, feedback and recovery"
+  default_prompt: "Use $better-interactions to improve this invite form so a failed submission preserves the draft and a retry cannot send duplicates."

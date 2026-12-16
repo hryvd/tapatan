@@ -22,12 +22,14 @@ Future<void> main() async {
     return true;
   };
   await SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
+  final isPopupLaunch =
+      PlatformDispatcher.instance.defaultRouteName == '/nfc-quick-activate';
   SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
+    SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.dark,
       statusBarBrightness: Brightness.light,
-      systemNavigationBarColor: T.bg,
+      systemNavigationBarColor: isPopupLaunch ? Colors.transparent : T.bg,
       systemNavigationBarIconBrightness: Brightness.dark,
     ),
   );
@@ -39,10 +41,17 @@ Future<void> main() async {
 }
 
 class BantayApp extends StatelessWidget {
-  const BantayApp({super.key});
+  final String? initialRouteOverride;
+
+  const BantayApp({super.key, this.initialRouteOverride});
 
   @override
   Widget build(BuildContext context) {
+    final nativeDefault = PlatformDispatcher.instance.defaultRouteName;
+    final effectiveInitialRoute = initialRouteOverride ??
+        (nativeDefault == '/nfc-quick-activate'
+            ? '/nfc-quick-activate'
+            : '/auth');
     return MaterialApp(
       title: 'tap@tan',
       debugShowCheckedModeBanner: false,
@@ -83,34 +92,44 @@ class BantayApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      initialRoute: '/auth',
-      onGenerateRoute: (settings) {
-        switch (settings.name) {
-          case '/nfc-quick-activate':
-            return PageRouteBuilder<void>(
-              opaque: false,
-              barrierColor: Colors.transparent,
-              settings: settings,
-              pageBuilder: (_, _, _) => const CardTapPopupScreen(),
-            );
-          case '/main':
-            return CardFlightPageRoute(
-              settings: settings,
-              builder: (_) => const MainShell(),
-            );
-          case '/security':
-            return SlideRevealPageRoute(
-              settings: settings,
-              builder: (_) => const SecurityInfoScreen(),
-            );
-          case '/auth':
-          default:
-            return CardFlightPageRoute(
-              settings: settings,
-              builder: (_) => const AuthScreen(),
-            );
-        }
+      initialRoute: effectiveInitialRoute,
+      onGenerateInitialRoutes: (String initialRoute) {
+        final routeName = initialRoute == '/nfc-quick-activate'
+            ? '/nfc-quick-activate'
+            : effectiveInitialRoute;
+        return <Route<dynamic>>[
+          _buildRoute(RouteSettings(name: routeName)),
+        ];
       },
+      onGenerateRoute: _buildRoute,
     );
+  }
+
+  static Route<dynamic> _buildRoute(RouteSettings settings) {
+    switch (settings.name) {
+      case '/nfc-quick-activate':
+        return PageRouteBuilder<void>(
+          opaque: false,
+          barrierColor: Colors.transparent,
+          settings: settings,
+          pageBuilder: (_, _, _) => const CardTapPopupScreen(),
+        );
+      case '/main':
+        return CardFlightPageRoute(
+          settings: settings,
+          builder: (_) => const MainShell(),
+        );
+      case '/security':
+        return SlideRevealPageRoute(
+          settings: settings,
+          builder: (_) => const SecurityInfoScreen(),
+        );
+      case '/auth':
+      default:
+        return CardFlightPageRoute(
+          settings: settings,
+          builder: (_) => const AuthScreen(),
+        );
+    }
   }
 }

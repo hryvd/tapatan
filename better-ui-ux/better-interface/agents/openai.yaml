@@ -1,0 +1,4 @@
+interface:
+  display_name: "Better Interface"
+  short_description: "Shape layout, type and hierarchy around the brand"
+  default_prompt: "Use $better-interface to simplify this screen while keeping its visual identity. Check the longest row at phone width."
