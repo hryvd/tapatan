@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/scheduler.dart';
 
 import 'shipbits_icons.dart';
 import 'tokens.dart';
@@ -511,7 +510,15 @@ class _ShipbitsStorageMeterState extends State<ShipbitsStorageMeter> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(widget.caption!, style: T.text(11.5, w: T.w600, color: T.inkMuted)),
+              Expanded(
+                child: Text(
+                  widget.caption!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: T.text(11.5, w: T.w600, color: T.inkMuted),
+                ),
+              ),
+              const SizedBox(width: 8),
               ShipbitsRollingNumber(
                 text: _fmt(totalUsed),
                 style: T.text(13, w: T.w800, color: T.ink),
@@ -721,165 +728,4 @@ class ShipbitsWordRoll extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 6. Shipbits ConfettiBurst: Physics-based particle burst (skipped in reduced motion).
-void showShipbitsConfetti(BuildContext context) {
-  if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
-  final overlay = Overlay.maybeOf(context, rootOverlay: true);
-  if (overlay == null) return;
-
-  late OverlayEntry entry;
-  entry = OverlayEntry(
-    builder: (_) => IgnorePointer(
-      child: _ShipbitsConfettiOverlay(
-        onComplete: () {
-          if (entry.mounted) entry.remove();
-        },
-      ),
-    ),
-  );
-  overlay.insert(entry);
-}
-
-class _ConfettiPiece {
-  final double vx;
-  final double vy;
-  final double size;
-  final double flutter;
-  final double spin;
-  final double drag;
-  final double fall;
-  final int shape;
-  final Color color;
-
-  const _ConfettiPiece({
-    required this.vx,
-    required this.vy,
-    required this.size,
-    required this.flutter,
-    required this.spin,
-    required this.drag,
-    required this.fall,
-    required this.shape,
-    required this.color,
-  });
-}
-
-class _ShipbitsConfettiOverlay extends StatefulWidget {
-  final VoidCallback onComplete;
-
-  const _ShipbitsConfettiOverlay({required this.onComplete});
-
-  @override
-  State<_ShipbitsConfettiOverlay> createState() =>
-      _ShipbitsConfettiOverlayState();
-}
-
-class _ShipbitsConfettiOverlayState extends State<_ShipbitsConfettiOverlay>
-    with SingleTickerProviderStateMixin {
-  late final Ticker _ticker;
-  late final List<_ConfettiPiece> _pieces;
-  double _elapsedSec = 0.0;
-
-  static const _inks = [
-    T.tealBright,
-    T.skyLight,
-    Color(0xFFF5D061),
-    T.tealMint,
-    Color(0xFF60A5FA),
-    Color(0xFFFDE68A),
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    final rng = math.Random(42);
-    const count = 42;
-    _pieces = List.generate(count, (i) {
-      final angle = ((i + rng.nextDouble()) * 2.0 * math.pi) / count;
-      final dist = (78.0 + 130.0 * math.sqrt(rng.nextDouble()));
-      return _ConfettiPiece(
-        vx: math.cos(angle) * dist,
-        vy: math.sin(angle) * dist - 22.0,
-        size: 4.0 + rng.nextDouble() * 4.5,
-        flutter: angle * 2.0 + rng.nextDouble(),
-        spin: 4.0 + rng.nextDouble() * 9.0,
-        drag: 6.0 + rng.nextDouble() * 9.0,
-        fall: 38.0 + rng.nextDouble() * 42.0,
-        shape: rng.nextInt(3),
-        color: _inks[rng.nextInt(_inks.length)],
-      );
-    });
-    _ticker = createTicker((elapsed) {
-      _elapsedSec = elapsed.inMicroseconds / 1e6;
-      if (_elapsedSec >= 2.2) {
-        _ticker.stop();
-        widget.onComplete();
-        return;
-      }
-      if (mounted) setState(() {});
-    })..start();
-  }
-
-  @override
-  void dispose() {
-    _ticker.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      size: MediaQuery.sizeOf(context),
-      painter: _ConfettiPainter(pieces: _pieces, t: _elapsedSec),
-    );
-  }
-}
-
-class _ConfettiPainter extends CustomPainter {
-  final List<_ConfettiPiece> pieces;
-  final double t;
-
-  _ConfettiPainter({required this.pieces, required this.t});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (t >= 2.2) return;
-    final origin = Offset(size.width * 0.5, size.height * 0.42);
-    final fadeOut = ((2.2 - t) / 0.75).clamp(0.0, 1.0);
-
-    for (final p in pieces) {
-      final travel = 1.0 - math.exp(-p.drag * t);
-      final spin = p.flutter + t * p.spin;
-      final x = origin.dx + p.vx * travel + math.sin(spin * 0.55) * 11.0 * travel;
-      final y = origin.dy + p.vy * travel + p.fall * t * (1.0 + t * 0.35);
-      final face = math.cos(spin);
-      final alpha = fadeOut * (0.72 + 0.28 * face.abs());
-      if (alpha <= 0.01) continue;
-
-      canvas.save();
-      canvas.translate(x, y);
-      canvas.rotate(spin * 0.67);
-      canvas.scale(p.size, p.size * face);
-      final paint = Paint()..color = p.color.withValues(alpha: alpha);
-      if (p.shape == 0) {
-        canvas.drawRect(const Rect.fromLTWH(-0.48, -0.48, 0.96, 0.96), paint);
-      } else if (p.shape == 1) {
-        canvas.drawCircle(Offset.zero, 0.45, paint);
-      } else {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            const Rect.fromLTWH(-0.55, -0.28, 1.1, 0.56),
-            const Radius.circular(0.2),
-          ),
-          paint,
-        );
-      }
-      canvas.restore();
-    }
-  }
-
-  @override
-  bool shouldRepaint(_ConfettiPainter old) => old.t != t;
 }

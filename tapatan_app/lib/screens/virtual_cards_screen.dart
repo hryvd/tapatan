@@ -1,14 +1,14 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../providers/user_provider.dart';
+import '../providers/wallet_cards_provider.dart';
+import '../services/generational_features.dart';
 import '../services/nfc_service.dart';
 import '../ui/card_face.dart' as ui_card;
 import '../ui/chip_wallet_sheet.dart';
@@ -21,64 +21,6 @@ import '../ui/widgets.dart';
 import '../utils/error_messages.dart';
 import '../utils/lucide_icons.dart';
 
-class _CardMeta {
-  final String kind; // 'virtual' | 'pass' | 'bank'
-  final String material; // 'obsidian' | 'cyber' | 'chrome' | 'emerald' | 'indigo' | 'amber'
-  final String? format; // 'qr' | 'barcode'
-  final String? code;
-  final String? bank;
-  final String? acct;
-  final double limit;
-
-  const _CardMeta({
-    this.kind = 'virtual',
-    this.material = 'cyber',
-    this.format,
-    this.code,
-    this.bank,
-    this.acct,
-    this.limit = 5000,
-  });
-
-  Map<String, dynamic> toJson() => {
-        'kind': kind,
-        'material': material,
-        if (format != null) 'format': format,
-        if (code != null) 'code': code,
-        if (bank != null) 'bank': bank,
-        if (acct != null) 'acct': acct,
-        'limit': limit,
-      };
-
-  factory _CardMeta.fromJson(Map<String, dynamic> j) => _CardMeta(
-        kind: (j['kind'] ?? 'virtual').toString(),
-        material: (j['material'] ?? 'cyber').toString(),
-        format: j['format']?.toString(),
-        code: j['code']?.toString(),
-        bank: j['bank']?.toString(),
-        acct: j['acct']?.toString(),
-        limit: (j['limit'] as num?)?.toDouble() ?? 5000,
-      );
-}
-
-class _ResolvedCard {
-  final CardData raw;
-  final ui_card.CardData ui;
-  final String tag;
-  final double limit;
-  final String? acct;
-  final bool isSyntheticPrimary;
-
-  const _ResolvedCard({
-    required this.raw,
-    required this.ui,
-    required this.tag,
-    required this.limit,
-    this.acct,
-    this.isSyntheticPrimary = false,
-  });
-}
-
 class VirtualCardsScreen extends ConsumerStatefulWidget {
   const VirtualCardsScreen({super.key});
 
@@ -88,13 +30,11 @@ class VirtualCardsScreen extends ConsumerStatefulWidget {
 
 class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
     with TickerProviderStateMixin {
-  static const _metaPrefsKey = 'tapatan_v2_card_meta_v1';
-
-  int _idx = 0;
   bool _flip = false;
   bool _xray = false;
   bool _spreadAll = false;
   bool _drawerOpen = false;
+  bool _routingOpen = false;
   bool _syncing = false;
   String _syncStatus = '';
   final ValueNotifier<int> _tokenTick = ValueNotifier<int>(0);
@@ -102,8 +42,6 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
   int _revealSecs = 0;
   Timer? _revealTimer;
   final Map<String, bool> _frozen = {};
-  Map<String, _CardMeta> _meta = {};
-  int _lastCardCount = -1;
 
   Timer? _tokenTimer;
   late final AnimationController _xrayTraceCtrl;
@@ -125,7 +63,6 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
       vsync: this,
       duration: const Duration(milliseconds: 700),
     )..forward();
-    _loadMeta();
     _tokenTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (mounted) _tokenTick.value++;
     });
@@ -163,43 +100,6 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
     });
   }
 
-  Future<void> _loadMeta() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_metaPrefsKey);
-      if (raw == null || raw.isEmpty) return;
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      if (!mounted) return;
-      setState(() {
-        _meta = decoded.map(
-          (k, v) => MapEntry(k, _CardMeta.fromJson(Map<String, dynamic>.from(v as Map))),
-        );
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _saveMeta(String id, _CardMeta m) async {
-    _meta[id] = m;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        _metaPrefsKey,
-        jsonEncode(_meta.map((k, v) => MapEntry(k, v.toJson()))),
-      );
-    } catch (_) {}
-  }
-
-  Future<void> _removeMeta(String id) async {
-    if (_meta.remove(id) == null) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        _metaPrefsKey,
-        jsonEncode(_meta.map((k, v) => MapEntry(k, v.toJson()))),
-      );
-    } catch (_) {}
-  }
-
   String _peso(double amount) {
     final abs = amount.abs().toStringAsFixed(0);
     final intPart = abs.replaceAllMapped(
@@ -207,109 +107,6 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
       (m) => ',',
     );
     return '₱$intPart';
-  }
-
-  List<_ResolvedCard> _buildCards(UserState user) {
-    final stored = user.virtualCards;
-    final list = <_ResolvedCard>[];
-
-    for (final c in stored) {
-      final m = _meta[c.id];
-      final isPhysical = c.id == 'card-tapat-primary' ||
-          c.provider.toLowerCase().contains('jcop4') ||
-          c.provider.toLowerCase().contains('tapat physical');
-      final kind = isPhysical
-          ? 'virtual'
-          : (m?.kind ??
-              (c.type == 'qr' || c.type == 'barcode'
-                  ? 'pass'
-                  : c.type == 'bank'
-                      ? 'bank'
-                      : 'virtual'));
-      final material = isPhysical
-          ? 'obsidian'
-          : (m?.material ??
-              (c.type.toLowerCase() == 'mastercard'
-                  ? 'indigo'
-                  : kind == 'bank'
-                      ? 'indigo'
-                      : 'cyber'));
-      final network = isPhysical
-          ? 'ISO 14443-4'
-          : kind == 'bank'
-              ? 'Debit'
-              : kind == 'pass'
-                  ? ''
-                  : (c.type.toLowerCase().contains('master')
-                      ? 'Mastercard Tokenized'
-                      : 'Visa Tokenized');
-      final tag = isPhysical
-          ? 'Physical · Smart Card'
-          : kind == 'pass'
-              ? 'Pass · ${(m?.format ?? c.type) == 'barcode' ? 'Barcode' : 'QR'}'
-              : kind == 'bank'
-                  ? 'Bank · ATM account'
-                  : 'Virtual · Tokenized';
-
-      list.add(
-        _ResolvedCard(
-          raw: c,
-          ui: ui_card.CardData(
-            id: c.id,
-            name: c.provider.isNotEmpty ? c.provider : 'Tapat Card',
-            material: material,
-            network: network,
-            num: c.cardNumber.isNotEmpty ? c.cardNumber : '•••• •••• •••• ••••',
-            kind: kind,
-            physical: isPhysical,
-            format: m?.format ?? (c.type == 'barcode' ? 'barcode' : 'qr'),
-            code: m?.code ?? (kind == 'pass' ? c.cardNumber : null),
-            bank: m?.bank ?? (kind == 'bank' ? c.provider : null),
-          ),
-          tag: tag,
-          limit: m?.limit ?? (isPhysical ? 50000 : 5000),
-          acct: m?.acct,
-        ),
-      );
-    }
-
-    if (list.isEmpty) {
-      final tail = user.cardId.length >= 4
-          ? user.cardId.substring(user.cardId.length - 4)
-          : '••••';
-      final holder = user.name.trim().isNotEmpty
-          ? user.name.trim().toUpperCase()
-          : 'TAPAT MEMBER';
-      list.add(
-        _ResolvedCard(
-          raw: CardData(
-            id: 'card-tapat-primary',
-            provider: 'Tapat Smart Card',
-            cardNumber: '•••• •••• •••• $tail',
-            holderName: holder,
-            expiry: '12/29',
-            cvv: '•••',
-            type: 'visa',
-            colors: const [Color(0xFF0369A1), Color(0xFF0891B2)],
-            balance: user.balance,
-          ),
-          ui: ui_card.CardData(
-            id: 'card-tapat-primary',
-            name: 'Tapat Smart Card',
-            material: 'obsidian',
-            network: 'NFC CARD',
-            num: '•••• •••• •••• $tail',
-            kind: 'virtual',
-            physical: true,
-          ),
-          tag: 'Physical · Smart Card',
-          limit: 50000,
-          isSyntheticPrimary: true,
-        ),
-      );
-    }
-
-    return list;
   }
 
   void _setXray(bool next) {
@@ -322,17 +119,24 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
     }
   }
 
-  void _stepCard(int delta, int count) {
-    if (count <= 1) return;
+  void _selectCard(List<ResolvedWalletCard> cards, int nextIdx, int currentIdx) {
+    if (cards.isEmpty) return;
+    final target = cards[nextIdx.clamp(0, cards.length - 1)];
     _setXray(false);
     _revealTimer?.cancel();
+    ref.read(userProvider.notifier).setActiveCard(target.raw.id);
     setState(() {
-      _swipeDir = delta >= 0 ? 1 : -1;
-      _idx = (_idx + delta + count) % count;
+      _swipeDir = nextIdx >= currentIdx ? 1 : -1;
       _flip = false;
       _xray = false;
       _revealSecs = 0;
     });
+  }
+
+  void _stepCard(List<ResolvedWalletCard> cards, int delta, int currentIdx) {
+    if (cards.length <= 1) return;
+    final nextIdx = (currentIdx + delta + cards.length) % cards.length;
+    _selectCard(cards, nextIdx, currentIdx);
   }
 
   bool _inspecting = false;
@@ -412,9 +216,10 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
             : 'TAPAT MEMBER',
         onAddCard: (card, meta) async {
           ref.read(userProvider.notifier).addVirtualCard(card);
-          await _saveMeta(card.id, meta);
+          await ref.read(walletCardMetaProvider.notifier).saveMeta(card.id, meta);
+          ref.read(userProvider.notifier).setActiveCard(card.id);
           if (mounted) {
-            showToast(context, '${card.provider} added to wallet');
+            showToast(context, '${card.provider} added & set active');
           }
         },
       ),
@@ -454,24 +259,15 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(userProvider);
-    final cards = _buildCards(user);
-
-    if (_lastCardCount != -1 && cards.length > _lastCardCount) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _setXray(false);
-        setState(() {
-          _swipeDir = 1;
-          _idx = cards.length - 1;
-          _flip = false;
-          _xray = false;
-        });
-      });
-    }
-    _lastCardCount = cards.length;
-
-    final safeIdx = _idx.clamp(0, cards.length - 1);
+    final cardMeta = ref.watch(walletCardMetaProvider);
+    final leather = ref.watch(walletLeatherProvider);
+    final genPrefs = ref.watch(generationalPrefsProvider);
+    final cards = resolveWalletCards(user, cardMeta);
+    final safeIdx = resolveActiveCardIndex(cards, user.activeCardId);
     final current = cards[safeIdx];
+    final currentTail = current.ui.num.length >= 4
+        ? current.ui.num.substring(current.ui.num.length - 4)
+        : current.ui.num;
     final holder = user.name.trim().isNotEmpty
         ? user.name.trim().toUpperCase()
         : current.raw.holderName.trim().isNotEmpty &&
@@ -598,13 +394,8 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                     child: PressScale(
                       scale: .98,
                       onTap: () {
-                        setState(() {
-                          _swipeDir = i >= safeIdx ? 1 : -1;
-                          _idx = i;
-                          _flip = false;
-                          _xray = false;
-                          _spreadAll = false;
-                        });
+                        setState(() => _spreadAll = false);
+                        _selectCard(cards, i, safeIdx);
                       },
                       child: Stack(
                         children: [
@@ -700,9 +491,9 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                             _flip = !_flip;
                           });
                         },
-                        onSwipe: (dir) => _stepCard(dir, cards.length),
+                        onSwipe: (dir) => _stepCard(cards, dir, safeIdx),
                         onSwipeHorizontal: (dir) =>
-                            _stepCard(dir, cards.length),
+                            _stepCard(cards, dir, safeIdx),
                         front: (tx, ty) => current.ui.physical
                             ? TapatCard3D(
                                 handle: user.displayHandle,
@@ -740,15 +531,17 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
               else ...[
                 ShipbitsWallet(
                   selectedIndex: safeIdx,
-                  onSelectCard: (nextIdx) {
+                  armed: user.cardArmed,
+                  leather: leather,
+                  onLeatherChanged: (f) =>
+                      ref.read(walletLeatherProvider.notifier).setFinish(f),
+                  onSelectCard: (nextIdx) =>
+                      _selectCard(cards, nextIdx, safeIdx),
+                  onTapSelected: () {
                     _setXray(false);
-                    _revealTimer?.cancel();
                     setState(() {
-                      _swipeDir = nextIdx >= safeIdx ? 1 : -1;
-                      _idx = nextIdx;
-                      _flip = false;
                       _xray = false;
-                      _revealSecs = 0;
+                      _flip = !_flip;
                     });
                   },
                   onDoubleTapSelected: () {
@@ -773,9 +566,12 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                                 cardNumber: c.ui.num,
                                 forgedPads: 6,
                                 litPads: 6,
-                                hardwareInteraction: _syncing || user.cardArmed,
-                                nfcActive: _syncing || user.cardArmed,
-                                armed: user.cardArmed,
+                                hardwareInteraction:
+                                    (_syncing || user.cardArmed) &&
+                                        c.ui.id == current.ui.id,
+                                nfcActive: (_syncing || user.cardArmed) &&
+                                    c.ui.id == current.ui.id,
+                                armed: user.cardArmed && c.ui.id == current.ui.id,
                                 frozen: _frozen[c.ui.id] == true,
                                 interactive: false,
                               )
@@ -786,6 +582,71 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                               ),
                       ),
                   ],
+                  pocketOverlay: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              user.cardArmed
+                                  ? 'ACTIVE · READY TO TAP'
+                                  : 'ACTIVE CARD IN WALLET',
+                              style: T.mono(
+                                9.5,
+                                w: T.w700,
+                                color: T.white(.82),
+                              ).copyWith(letterSpacing: 0.6),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              current.ui.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: T.text(
+                                19,
+                                w: T.w800,
+                                color: Colors.white,
+                              ).copyWith(letterSpacing: -0.4, height: 1.08),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '•••• $currentTail · SLOT #${user.activeAccountSlot + 1} (${safeIdx + 1}/${cards.length})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: T.mono(
+                                9.5,
+                                w: T.w600,
+                                color: T.white(.74),
+                              ).copyWith(letterSpacing: 0.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      PressScale(
+                        scale: .90,
+                        onTap: () => _openAddCardSheet(user),
+                        child: Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: T.white(.22),
+                            border: Border.all(color: T.white(.42), width: 1),
+                          ),
+                          child: const Icon(
+                            LucideIcons.plus,
+                            color: Colors.white,
+                            size: 19,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 14),
               ],
@@ -839,17 +700,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                       padding: const EdgeInsets.only(bottom: 10),
                       child: PressScale(
                         scale: .98,
-                        onTap: () {
-                          _setXray(false);
-                          _revealTimer?.cancel();
-                          setState(() {
-                            _swipeDir = i >= safeIdx ? 1 : -1;
-                            _idx = i;
-                            _flip = false;
-                            _xray = false;
-                            _revealSecs = 0;
-                          });
-                        },
+                        onTap: () => _selectCard(cards, i, safeIdx),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 240),
                           curve: const Cubic(0.22, 1.0, 0.36, 1.0),
@@ -1263,6 +1114,35 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                         v: Text(_peso(current.limit), style: T.text(12.5, w: T.w600)),
                       ),
                     ],
+                    if (current.role != 'personal') ...[
+                      const SizedBox(height: 10),
+                      _TelemetryRow(
+                        k: 'Card Role',
+                        v: Text(
+                          current.role.toUpperCase(),
+                          style: T.mono(11.5, w: T.w700, color: T.skyDeep),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      _TelemetryRow(
+                        k: 'Schedule',
+                        v: Text(
+                          current.scheduleWindow,
+                          style: T.text(12, w: T.w600),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      _TelemetryRow(
+                        k: 'Allowed Categories',
+                        v: Text(
+                          current.allowedCategories.isEmpty
+                              ? 'All categories'
+                              : current.allowedCategories.join(', '),
+                          textAlign: TextAlign.right,
+                          style: T.text(11.5, w: T.w600, color: T.inkSub),
+                        ),
+                      ),
+                    ],
                     if (current.ui.kind != 'pass') ...[
                       const SizedBox(height: 10),
                       _TelemetryRow(
@@ -1322,10 +1202,11 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                                 final id = current.raw.id;
                                 final name = current.ui.name;
                                 ref.read(userProvider.notifier).deleteCard(id);
-                                await _removeMeta(id);
+                                await ref
+                                    .read(walletCardMetaProvider.notifier)
+                                    .removeMeta(id);
                                 if (!context.mounted) return;
                                 setState(() {
-                                  _idx = (_idx - 1).clamp(0, math.max(0, cards.length - 2));
                                   _flip = false;
                                 });
                                 showToast(context, '$name removed');
@@ -1346,6 +1227,140 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                   ],
                 ),
               ),
+
+            const SizedBox(height: 14),
+
+            // ── Smart Category Auto-Routing Accordion ────────────────────
+            Glass(
+              radius: 26,
+              child: Column(
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _routingOpen = !_routingOpen),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Row(
+                              children: [
+                                const ShipbitsMonoIcon(
+                                  name: MonoIconName.compass,
+                                  size: 17,
+                                  active: true,
+                                  primaryColor: T.skyDeep,
+                                  accentColor: T.tealMint,
+                                ),
+                                const SizedBox(width: 9),
+                                Flexible(
+                                  child: Text(
+                                    'Smart Auto-Routing',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: T.text(14, w: T.w700),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Badge2('Fallback On', color: T.teal),
+                          const SizedBox(width: 8),
+                          AnimatedRotation(
+                            turns: _routingOpen ? 0.5 : 0,
+                            duration: const Duration(milliseconds: 180),
+                            child: const Icon(
+                              LucideIcons.chevronDown,
+                              size: 16,
+                              color: T.inkSubtle,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  ShipbitsSmoothAccordion(
+                    expanded: _routingOpen,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Tap any category to cycle its preferred payment card. Frozen or capped cards auto-fallback cleanly.',
+                            style: T.text(11.5, color: T.inkMuted, height: 1.35),
+                          ),
+                          const SizedBox(height: 10),
+                          for (final rule in genPrefs.effectiveRoutingRules)
+                            Builder(builder: (_) {
+                              final matched = cards
+                                  .where((c) => c.raw.id == rule.preferredCardId)
+                                  .toList();
+                              final targetCard =
+                                  matched.isNotEmpty ? matched.first : cards.first;
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: () async {
+                                  if (cards.isEmpty) return;
+                                  final curIdx = cards.indexWhere(
+                                      (c) => c.raw.id == targetCard.raw.id);
+                                  final nextCard = cards[
+                                      ((curIdx < 0 ? 0 : curIdx) + 1) %
+                                          cards.length];
+                                  await ref
+                                      .read(generationalPrefsProvider.notifier)
+                                      .setRoutingRule(
+                                          rule.category, nextCard.raw.id);
+                                  if (context.mounted) {
+                                    showToast(
+                                      context,
+                                      '${rule.category} -> ${nextCard.ui.name}',
+                                    );
+                                  }
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      vertical: 8, horizontal: 4),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          rule.category,
+                                          style: T.text(12.5, w: T.w700),
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: T.skyPale,
+                                          borderRadius:
+                                              BorderRadius.circular(99),
+                                        ),
+                                        child: Text(
+                                          targetCard.ui.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: T.text(11,
+                                              w: T.w700, color: T.skyText),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
             const SizedBox(height: 16),
 
@@ -1612,7 +1627,7 @@ class _TelemetryRow extends StatelessWidget {
 // ── Back Card Face (1:1 CardsScreen.tsx) ────────────────────────────────────
 
 class _CardBackFace extends StatefulWidget {
-  final _ResolvedCard resolved;
+  final ResolvedWalletCard resolved;
   final String uid;
   final ValueListenable<int> tokenTick;
   final VoidCallback onCopyUid;
@@ -2173,7 +2188,7 @@ class _AntennaPainter extends CustomPainter {
 
 class _AddCardStudio extends StatefulWidget {
   final String defaultHolder;
-  final Future<void> Function(CardData card, _CardMeta meta) onAddCard;
+  final Future<void> Function(CardData card, WalletCardMeta meta) onAddCard;
 
   const _AddCardStudio({
     required this.defaultHolder,
@@ -2186,9 +2201,15 @@ class _AddCardStudio extends StatefulWidget {
 
 class _AddCardStudioState extends State<_AddCardStudio> {
   int _step = 0; // 0 type, 1 details, 2 review, 3 done
-  String _kind = 'bank'; // bank | virtual | qr | barcode
+  String _kind = 'bank'; // bank | virtual | allowance | qr | barcode
   String _material = 'cyber';
   String _network = 'Visa Tokenized';
+  String _role = 'allowance';
+  String _scheduleWindow = 'Always';
+  final Set<String> _allowedCategories = {
+    'Commute & Transit',
+    'Food & Sar-E',
+  };
   double _limit = 3000;
 
   late final _nameCtrl = TextEditingController();
@@ -2263,6 +2284,18 @@ class _AddCardStudioState extends State<_AddCardStudio> {
         bank: _bankCtrl.text.trim(),
       );
     }
+    if (_kind == 'allowance') {
+      return ui_card.CardData(
+        id: 'preview',
+        name: _nameCtrl.text.trim().isNotEmpty
+            ? _nameCtrl.text.trim()
+            : 'Smart Rule Card',
+        material: _material,
+        network: _network,
+        num: '4000 •••• •••• 0000',
+        kind: 'virtual',
+      );
+    }
     return ui_card.CardData(
       id: 'preview',
       name: _nameCtrl.text.trim().isNotEmpty ? _nameCtrl.text.trim() : 'Virtual card',
@@ -2294,6 +2327,21 @@ class _AddCardStudioState extends State<_AddCardStudio> {
         ('Expires', _expCtrl.text.trim()),
         ('Holder', _holderCtrl.text.trim().toUpperCase()),
         ('PIN', '•••• (stored on secure element)'),
+      ];
+    }
+    if (_kind == 'allowance') {
+      return [
+        ('Role', _role.toUpperCase()),
+        ('Daily Cap', '₱${_limit.toStringAsFixed(0)}'),
+        ('Schedule', _scheduleWindow),
+        (
+          'Categories',
+          _allowedCategories.isEmpty
+              ? 'All categories'
+              : _allowedCategories.join(', ')
+        ),
+        ('Nickname', _nameCtrl.text.trim()),
+        ('Holder', _holderCtrl.text.trim().toUpperCase()),
       ];
     }
     return [
@@ -2345,14 +2393,21 @@ class _AddCardStudioState extends State<_AddCardStudio> {
       balance: 0,
     );
 
-    final meta = _CardMeta(
-      kind: _isPass ? 'pass' : _kind,
+    final meta = WalletCardMeta(
+      kind: _isPass
+          ? 'pass'
+          : (_kind == 'allowance' ? 'virtual' : _kind),
       material: cardMat,
       format: _isPass ? _kind : null,
       code: _isPass ? _codeCtrl.text.trim() : null,
       bank: _kind == 'bank' ? _bankCtrl.text.trim() : null,
       acct: _kind == 'bank' ? _acctCtrl.text.trim() : null,
       limit: _limit,
+      role: _kind == 'allowance' ? _role : 'personal',
+      allowedCategories: _kind == 'allowance'
+          ? _allowedCategories.toList()
+          : const <String>[],
+      scheduleWindow: _kind == 'allowance' ? _scheduleWindow : 'Always',
     );
 
     await widget.onAddCard(newCard, meta);
@@ -2419,6 +2474,13 @@ class _AddCardStudioState extends State<_AddCardStudio> {
               '3D virtual card',
               'Mint a tokenized Visa or Mastercard with a spending limit.',
               'Instant'
+            ),
+            (
+              'allowance',
+              LucideIcons.shieldCheck,
+              'Business / Allowance card',
+              'Programmable daily cap, category lock & schedule for staff or family.',
+              'Smart Rules'
             ),
             (
               'qr',
@@ -2650,7 +2712,47 @@ class _AddCardStudioState extends State<_AddCardStudio> {
             ),
           ],
 
-          if (_kind == 'virtual') ...[
+          if (_kind == 'virtual' || _kind == 'allowance') ...[
+            if (_kind == 'allowance') ...[
+              Text('Card Role', style: T.text(11, w: T.w600, color: T.inkMuted)),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  for (final r in ['business', 'allowance', 'fleet'])
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(right: r == 'fleet' ? 0 : 8),
+                        child: GestureDetector(
+                          onTap: () => setState(() => _role = r),
+                          child: Container(
+                            height: 36,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: _role == r ? T.tealPale : T.inputFill,
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(
+                                color: _role == r
+                                    ? T.teal
+                                    : Colors.transparent,
+                              ),
+                            ),
+                            child: Text(
+                              '${r[0].toUpperCase()}${r.substring(1)}',
+                              style: T.text(
+                                11.5,
+                                w: T.w700,
+                                color:
+                                    _role == r ? T.tealPressed : T.inkMuted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             Text('Material', style: T.text(11, w: T.w600, color: T.inkMuted)),
             const SizedBox(height: 6),
             Row(
@@ -2763,7 +2865,7 @@ class _AddCardStudioState extends State<_AddCardStudio> {
             Field(
               label: 'Nickname',
               controller: _nameCtrl,
-              hint: 'Grocery card',
+              hint: _kind == 'allowance' ? 'Fleet / Staff card' : 'Grocery card',
               onChanged: (_) => setState(() {}),
             ),
             Field(
@@ -2780,6 +2882,82 @@ class _AddCardStudioState extends State<_AddCardStudio> {
                 setState(() {});
               },
             ),
+            if (_kind == 'allowance') ...[
+              Text('Allowed Categories',
+                  style: T.text(11, w: T.w600, color: T.inkMuted)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final cat in kSpendCategories)
+                    GestureDetector(
+                      onTap: () => setState(() {
+                        if (_allowedCategories.contains(cat)) {
+                          _allowedCategories.remove(cat);
+                        } else {
+                          _allowedCategories.add(cat);
+                        }
+                      }),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: _allowedCategories.contains(cat)
+                              ? T.tealPale
+                              : T.inputFill,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          cat,
+                          style: T.text(
+                            11,
+                            w: T.w700,
+                            color: _allowedCategories.contains(cat)
+                                ? T.tealPressed
+                                : T.inkMuted,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text('Active Schedule Window',
+                  style: T.text(11, w: T.w600, color: T.inkMuted)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final win in kScheduleWindows)
+                    GestureDetector(
+                      onTap: () => setState(() => _scheduleWindow = win),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: _scheduleWindow == win
+                              ? T.skyPale
+                              : T.inputFill,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          win,
+                          style: T.text(
+                            11,
+                            w: T.w700,
+                            color: _scheduleWindow == win
+                                ? T.skyText
+                                : T.inkMuted,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
           ],
 
           const SizedBox(height: 4),

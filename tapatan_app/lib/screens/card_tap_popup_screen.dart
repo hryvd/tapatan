@@ -1,0 +1,574 @@
+import 'dart:async';
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../providers/user_provider.dart';
+import '../providers/wallet_cards_provider.dart';
+import '../services/account_backend_service.dart';
+import '../services/generational_features.dart';
+import '../services/nfc_service.dart';
+import '../ui/card_face.dart' as ui_card;
+import '../ui/tapatan_brand.dart';
+import '../ui/tapat_card_3d.dart';
+import '../ui/tokens.dart';
+import '../ui/widgets.dart';
+import '../utils/error_messages.dart';
+import '../utils/lucide_icons.dart';
+
+/// Translucent Android OS home-screen popup displayed when the user taps their
+/// physical JCOP4 smart card outside the app. Prompts to activate whichever card
+/// is currently selected on the Cards page and keeps the whole app in sync.
+class CardTapPopupScreen extends ConsumerStatefulWidget {
+  final Map<String, dynamic>? initialTapPayload;
+  final VoidCallback? onDismiss;
+  final VoidCallback? onOpenApp;
+
+  const CardTapPopupScreen({
+    super.key,
+    this.initialTapPayload,
+    this.onDismiss,
+    this.onOpenApp,
+  });
+
+  @override
+  ConsumerState<CardTapPopupScreen> createState() => _CardTapPopupScreenState();
+}
+
+class _CardTapPopupScreenState extends ConsumerState<CardTapPopupScreen>
+    with SingleTickerProviderStateMixin {
+  static const _channel = MethodChannel('com.sare.secure_nfc_pay/nfc_popup');
+
+  late final AnimationController _sheetCtrl;
+  String _tappedUid = '';
+  bool _syncingChip = false;
+  bool _syncedToChip = false;
+  String? _statusNote;
+  Timer? _tick;
+  int _secsLeft = 300;
+
+  @override
+  void initState() {
+    super.initState();
+    _sheetCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 340),
+    )..forward();
+
+    if (widget.initialTapPayload != null) {
+      _applyPayload(widget.initialTapPayload!);
+    }
+
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onNewCardTap' && call.arguments is Map && mounted) {
+        _applyPayload(Map<String, dynamic>.from(call.arguments as Map));
+      }
+      return null;
+    });
+
+    _bootstrapPopup();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final user = ref.read(userProvider);
+      if (user.cardArmed && user.cardActiveUntilEpoch > 0) {
+        final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final left = (user.cardActiveUntilEpoch - nowEpoch).clamp(0, 300);
+        if (left != _secsLeft) {
+          setState(() => _secsLeft = left);
+        }
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    _sheetCtrl.dispose();
+    super.dispose();
+  }
+
+  void _applyPayload(Map<String, dynamic> map) {
+    final uid = (map['uid'] ?? '').toString().trim();
+    if (uid.isNotEmpty && mounted) {
+      setState(() => _tappedUid = uid);
+    }
+  }
+
+  Future<void> _bootstrapPopup() async {
+    if (widget.initialTapPayload == null) {
+      try {
+        final payload = await _channel.invokeMethod<dynamic>(
+          'getInitialTapPayload',
+        );
+        if (payload is Map && mounted) {
+          _applyPayload(Map<String, dynamic>.from(payload));
+        }
+      } on MissingPluginException {
+        // Running inside unit/widget tests or unsupported host
+      } catch (_) {}
+    }
+
+    // Hydrate remembered or active session account without overriding if caller
+    // already seeded UserNotifier (e.g., widget tests or active foreground state).
+    final cur = ref.read(userProvider);
+    if (cur.email.isEmpty && cur.virtualCards.isEmpty) {
+      final session = await AccountBackendService.getActiveSessionAccount() ??
+          await AccountBackendService.getRememberedAccount(forceReload: true);
+      if (session != null && mounted) {
+        await ref
+            .read(userProvider.notifier)
+            .applyAuthenticatedAccount(session);
+      }
+    } else {
+      await ref.read(userProvider.notifier).syncArmedStateFromPrefs();
+    }
+    if (mounted) {
+      await ref.read(walletCardMetaProvider.notifier).reload();
+    }
+  }
+
+  Future<void> _activateSelectedCard(ResolvedWalletCard activeCard) async {
+    final notifier = ref.read(userProvider.notifier);
+    if (ref.read(userProvider).activeCardId != activeCard.raw.id) {
+      notifier.setActiveCard(activeCard.raw.id);
+    }
+    final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final until = nowEpoch + 300;
+    notifier.armCard(
+      activeUntilEpoch: until,
+      syncedBalance: ref.read(userProvider).balance,
+    );
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _secsLeft = 300;
+      _statusNote = '${activeCard.ui.name} activated for tap payments';
+    });
+  }
+
+  Future<void> _syncActiveToPhysicalChip(ResolvedWalletCard activeCard) async {
+    if (_syncingChip) return;
+    final user = ref.read(userProvider);
+    if (user.email.isEmpty) {
+      setState(() {
+        _statusNote = 'Sign in once inside tap@tan before syncing chip data.';
+      });
+      return;
+    }
+    setState(() {
+      _syncingChip = true;
+      _statusNote = 'Hold your smart card steady against the back of phone…';
+    });
+
+    final res = await NfcService.activateCardWallet(
+      cardId: user.cardId,
+      email: user.email,
+      handle: user.displayHandle,
+      balance: user.balance,
+      accountSlot: user.activeAccountSlot,
+      singleTapAutoLock: user.singleTapAutoLock,
+      pinVerified: true,
+    );
+
+    if (!mounted) return;
+    if (res['success'] == true) {
+      final centavos = (res['syncedBalanceCentavos'] as num?)?.toInt();
+      ref.read(userProvider.notifier).armCard(
+            activeUntilEpoch: res['activeUntilEpoch'] as int?,
+            syncedBalance: centavos != null ? centavos / 100.0 : null,
+            walletSeq: res['walletSeq'] as int?,
+          );
+      setState(() {
+        _syncingChip = false;
+        _syncedToChip = true;
+        _statusNote = '${activeCard.ui.name} synced to chip & ready at POS';
+      });
+    } else {
+      setState(() {
+        _syncingChip = false;
+        _statusNote = humanizeError(
+          (res['error'] as String?) ?? 'Hold card steady to sync chip.',
+        );
+      });
+    }
+  }
+
+  Future<void> _dismiss() async {
+    if (widget.onDismiss != null) {
+      widget.onDismiss!();
+      return;
+    }
+    try {
+      await _channel.invokeMethod<dynamic>('dismissPopup');
+      return;
+    } on MissingPluginException {
+      // Fall through to Navigator pop inside Flutter test/in-app host
+    } catch (_) {}
+    if (mounted && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _openMainWallet() async {
+    if (widget.onOpenApp != null) {
+      widget.onOpenApp!();
+      return;
+    }
+    try {
+      await _channel.invokeMethod<dynamic>('openMainApp');
+      return;
+    } on MissingPluginException {
+      // Fall back to main shell inside widget test
+    } catch (_) {}
+    if (mounted) {
+      await Navigator.of(context).pushReplacementNamed('/main');
+    }
+  }
+
+  String _mmss(int secs) {
+    final s = secs.clamp(0, 3599);
+    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  }
+
+  String _peso(double amount) {
+    final abs = amount.abs().toStringAsFixed(2);
+    final parts = abs.split('.');
+    final intPart = parts[0].replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (m) => ',',
+    );
+    return '₱$intPart.${parts[1]}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = ref.watch(userProvider);
+    final cardMeta = ref.watch(walletCardMetaProvider);
+    final genPrefs = ref.watch(generationalPrefsProvider);
+    final isBiz = genPrefs.workspaceMode == WorkspaceMode.business;
+    final express = genPrefs.expressTransit;
+    final cards = resolveWalletCards(user, cardMeta);
+    final activeIdx = resolveActiveCardIndex(cards, user.activeCardId);
+    final activeCard = cards[activeIdx];
+    final holder = user.name.trim().isNotEmpty
+        ? user.name.trim().toUpperCase()
+        : (activeCard.raw.holderName.trim().isNotEmpty &&
+                activeCard.raw.holderName.trim().toLowerCase() != 'richard'
+            ? activeCard.raw.holderName.trim().toUpperCase()
+            : 'TAPAT MEMBER');
+    final tail = activeCard.ui.num.length >= 4
+        ? activeCard.ui.num.substring(activeCard.ui.num.length - 4)
+        : activeCard.ui.num;
+    final armed = user.cardArmed;
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _dismiss,
+        child: Container(
+          alignment: Alignment.bottomCenter,
+          color: const Color(0x5209131F),
+          child: GestureDetector(
+            onTap: () {},
+            child: AnimatedBuilder(
+              animation: _sheetCtrl,
+              builder: (_, child) {
+                final t = Curves.easeOutCubic.transform(_sheetCtrl.value);
+                return Transform.translate(
+                  offset: Offset(0, (1.0 - t) * 44.0),
+                  child: Opacity(opacity: t.clamp(0.0, 1.0), child: child),
+                );
+              },
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(30),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.94),
+                          borderRadius: BorderRadius.circular(30),
+                          boxShadow: T.strongShadow,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 4,
+                              margin: const EdgeInsets.only(bottom: 12),
+                              decoration: BoxDecoration(
+                                color: T.slate300,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Flexible(
+                                  child: Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      const TapatanLogo(
+                                        size: TapatanLogoSize.sm,
+                                        color: T.ink,
+                                        accent: T.teal,
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color:
+                                              armed ? T.tealPale : T.skyPale,
+                                          borderRadius:
+                                              BorderRadius.circular(99),
+                                        ),
+                                        child: Text(
+                                          armed
+                                              ? 'ACTIVE · ${_mmss(_secsLeft)}'
+                                              : (_tappedUid.isNotEmpty
+                                                  ? 'CARD DETECTED'
+                                                  : 'SMART CARD'),
+                                          style: T.mono(
+                                            9,
+                                            w: T.w700,
+                                            color: armed
+                                                ? T.tealPressed
+                                                : T.skyText,
+                                            ls: 0.6,
+                                          ),
+                                        ),
+                                      ),
+                                      if (isBiz || express.enabled)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 7, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: isBiz
+                                                ? T.skyPale
+                                                : T.tealPale,
+                                            borderRadius:
+                                                BorderRadius.circular(99),
+                                          ),
+                                          child: Text(
+                                            isBiz
+                                                ? 'BUSINESS'
+                                                : 'EXPRESS ₱${express.capAmount.toStringAsFixed(0)}',
+                                            style: T.mono(
+                                              8.5,
+                                              w: T.w700,
+                                              color: isBiz
+                                                  ? T.skyText
+                                                  : T.tealPressed,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                GlassIconBtn(
+                                  icon: LucideIcons.x,
+                                  size: 32,
+                                  iconSize: 15,
+                                  onTap: _dismiss,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 236),
+                              child: AspectRatio(
+                                aspectRatio: 1.586,
+                                child: FittedBox(
+                                  fit: BoxFit.contain,
+                                  child: SizedBox(
+                                    width: 280,
+                                    height: 176.5,
+                                    child: activeCard.ui.physical
+                                        ? TapatCard3D(
+                                            compact: true,
+                                            handle: user.displayHandle,
+                                            holder: holder,
+                                            cardNumber: activeCard.ui.num,
+                                            forgedPads: 6,
+                                            litPads: 6,
+                                            hardwareInteraction: armed,
+                                            nfcActive: armed,
+                                            armed: armed,
+                                            badge: armed
+                                                ? 'ACTIVE · TAP TO PAY'
+                                                : 'DETECTED',
+                                            interactive: false,
+                                          )
+                                        : ui_card.CardFace(
+                                            card: activeCard.ui,
+                                            holder: holder,
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              armed
+                                  ? '${activeCard.ui.name} Active'
+                                  : 'Activate ${activeCard.ui.name}?',
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: T.text(18, w: T.w800),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              user.email.isNotEmpty
+                                  ? '•••• $tail · ${_peso(user.balance)} · Slot #${user.activeAccountSlot + 1}'
+                                  : 'Selected card from your Cards wallet · •••• $tail',
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: T.text(12, color: T.inkMuted),
+                            ),
+                            if (cards.length > 1) ...[
+                              const SizedBox(height: 10),
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    for (final c in cards)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.only(right: 6),
+                                        child: PressScale(
+                                          onTap: () {
+                                            ref
+                                                .read(userProvider.notifier)
+                                                .setActiveCard(c.raw.id);
+                                          },
+                                          child: AnimatedContainer(
+                                            duration: const Duration(
+                                                milliseconds: 160),
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 10, vertical: 5),
+                                            decoration: BoxDecoration(
+                                              color: c.raw.id ==
+                                                      activeCard.raw.id
+                                                  ? T.tealPale
+                                                  : T.trackBg,
+                                              borderRadius:
+                                                  BorderRadius.circular(99),
+                                              border: c.raw.id ==
+                                                      activeCard.raw.id
+                                                  ? Border.all(
+                                                      color: T.op(
+                                                          T.tealBright, 0.45),
+                                                    )
+                                                  : null,
+                                            ),
+                                            child: Text(
+                                              c.ui.name,
+                                              style: T.text(
+                                                11,
+                                                w: T.w700,
+                                                color: c.raw.id ==
+                                                        activeCard.raw.id
+                                                    ? T.tealPressed
+                                                    : T.inkSub,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            if (_statusNote != null) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                _statusNote!,
+                                textAlign: TextAlign.center,
+                                style: T.text(
+                                  11.5,
+                                  w: T.w600,
+                                  color: _syncedToChip || armed
+                                      ? T.tealPressed
+                                      : T.inkSub,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 14),
+                            if (!armed)
+                              Btn(
+                                width: double.infinity,
+                                onTap: () => _activateSelectedCard(activeCard),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(LucideIcons.nfc, size: 17),
+                                    const SizedBox(width: 8),
+                                    Text('Activate Card'),
+                                  ],
+                                ),
+                              )
+                            else
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Btn.text(
+                                          _syncingChip
+                                              ? 'Hold card…'
+                                              : (_syncedToChip
+                                                  ? 'Synced ✓'
+                                                  : 'Sync to Chip'),
+                                          variant: BtnVariant.glass,
+                                          disabled: _syncingChip,
+                                          onTap: () => _syncActiveToPhysicalChip(
+                                              activeCard),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Btn.text(
+                                          'Open Wallet',
+                                          onTap: _openMainWallet,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Center(
+                                    child: LinkText(
+                                      'Done · Return to Home',
+                                      onTap: _dismiss,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

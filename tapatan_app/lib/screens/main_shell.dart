@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/user_provider.dart';
+import '../services/generational_features.dart';
 import '../ui/motion.dart';
-import '../ui/shipbits_ui.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import 'analytics_screen.dart';
@@ -23,11 +23,31 @@ class MainShell extends ConsumerStatefulWidget {
   ConsumerState<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends ConsumerState<MainShell> {
+class _MainShellState extends ConsumerState<MainShell>
+    with WidgetsBindingObserver {
   int _currentIndex = 0;
   int _tabDir = 1;
   bool _showNfcOverlay = false;
   bool _showNfcUnlock = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(userProvider.notifier).syncArmedStateFromPrefs();
+    }
+  }
 
   void _selectTab(int nextIndex) {
     if (nextIndex == _currentIndex) return;
@@ -106,12 +126,14 @@ class _MainShellState extends ConsumerState<MainShell> {
     setState(() => _showNfcUnlock = false);
     if (mounted) {
       showToast(context, 'Card armed for 5 minutes');
-      showShipbitsConfetti(context);
     }
   }
 
   void _handleTransactionComplete(double amount) {
     final user = ref.read(userProvider);
+    final gen = ref.read(generationalPrefsProvider);
+    final ws = gen.workspaceMode.name;
+    final cardName = user.activeCard?.provider ?? 'Tapat Smart Card';
     double paidAmount = amount;
     String merchantName = 'NFC POS Terminal';
 
@@ -123,6 +145,9 @@ class _MainShellState extends ConsumerState<MainShell> {
             order.totalAmount,
             recipient: order.merchant,
             type: 'nfc',
+            workspace: ws,
+            category: 'Food & Sar-E',
+            cardUsed: cardName,
           );
       ref.read(userProvider.notifier).clearSarEOrder();
     } else if (amount > 0) {
@@ -130,6 +155,9 @@ class _MainShellState extends ConsumerState<MainShell> {
             amount,
             recipient: 'NFC POS Payment',
             type: 'nfc',
+            workspace: ws,
+            category: 'NFC Tap',
+            cardUsed: cardName,
           );
     }
     ref.read(userProvider.notifier).completeTransaction();
@@ -140,7 +168,6 @@ class _MainShellState extends ConsumerState<MainShell> {
         context,
         'Approved · ₱${paidAmount.toStringAsFixed(2)} to $merchantName',
       );
-      showShipbitsConfetti(context);
     }
   }
 
@@ -208,6 +235,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(userProvider);
+    final genPrefs = ref.watch(generationalPrefsProvider);
     final homeHeroEnabled = _currentIndex == 0 && !_showNfcUnlock && !_showNfcOverlay;
 
     return Scaffold(
@@ -266,6 +294,7 @@ class _MainShellState extends ConsumerState<MainShell> {
                             userHandle: user.displayHandle,
                             userBalance: user.balance,
                             accountSlot: user.activeAccountSlot,
+                            activeCardName: user.activeCard?.provider,
                             singleTapAutoLock: user.singleTapAutoLock,
                             onActivatedCard: (res) =>
                                 _handleActivatedCard(res, fromUnlock: true),
@@ -311,7 +340,10 @@ class _MainShellState extends ConsumerState<MainShell> {
                             userHandle: user.displayHandle,
                             userBalance: user.balance,
                             accountSlot: user.activeAccountSlot,
+                            activeCardName: user.activeCard?.provider,
                             singleTapAutoLock: user.singleTapAutoLock,
+                            highRiskThreshold:
+                                genPrefs.businessProfile.adaptiveRiskThreshold,
                             onActivatedCard: _handleActivatedCard,
                             onPosSpendReconciled: _handlePosSpendReconciled,
                           ),

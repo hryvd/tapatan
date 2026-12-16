@@ -19,6 +19,9 @@ class TransactionData {
   final Color color;
   final String time;
   final String type; // 'nfc', 'send', 'topup', 'receive'
+  final String workspace; // 'personal' | 'business'
+  final String category;
+  final String cardUsed;
 
   TransactionData({
     required this.id,
@@ -28,6 +31,9 @@ class TransactionData {
     required this.color,
     required this.time,
     this.type = 'send',
+    this.workspace = 'personal',
+    this.category = '',
+    this.cardUsed = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -36,6 +42,9 @@ class TransactionData {
         'amount': amount,
         'time': time,
         'type': type,
+        'workspace': workspace,
+        if (category.isNotEmpty) 'category': category,
+        if (cardUsed.isNotEmpty) 'cardUsed': cardUsed,
       };
 
   factory TransactionData.fromJson(Map<String, dynamic> json) {
@@ -53,6 +62,9 @@ class TransactionData {
       color: isPositive ? const Color(0xFF10B981) : const Color(0xFFF87171),
       time: (json['time'] ?? 'Recent').toString(),
       type: type,
+      workspace: (json['workspace'] ?? 'personal').toString(),
+      category: (json['category'] ?? '').toString(),
+      cardUsed: (json['cardUsed'] ?? '').toString(),
     );
   }
 }
@@ -357,6 +369,11 @@ class UserState {
 // ── Notifier ──────────────────────────────────────────────────────────────
 
 class UserNotifier extends StateNotifier<UserState> {
+  static const String kPrefsArmedUntil = 'snfc_armed_until_epoch';
+  static const String kPrefsArmedCardId = 'snfc_armed_card_id';
+  static const String kPrefsArmedWalletSeq = 'snfc_armed_wallet_seq';
+  static const String kPrefsActiveCardId = 'snfc_active_card_id';
+
   bool _hasManualMutation = false;
 
   UserNotifier() : super(UserState()) {
@@ -375,6 +392,71 @@ class UserNotifier extends StateNotifier<UserState> {
       return;
     }
     await applyAuthenticatedAccount(activeAccount, armed: state.cardArmed);
+  }
+
+  /// Syncs active-card and armed-window state from [SharedPreferences]
+  /// (used when resuming after an Android OS home-screen NFC tap popup).
+  Future<void> syncArmedStateFromPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final armedUntil = prefs.getInt(kPrefsArmedUntil) ?? 0;
+      final armedCardId = prefs.getString(kPrefsArmedCardId) ?? '';
+      final storedActiveCardId = prefs.getString(kPrefsActiveCardId) ?? '';
+      final armedSeq = prefs.getInt(kPrefsArmedWalletSeq) ?? state.lastCardWalletSeq;
+
+      final isArmedNow = armedUntil > nowEpoch;
+      final preferredId = armedCardId.isNotEmpty
+          ? armedCardId
+          : (storedActiveCardId.isNotEmpty ? storedActiveCardId : state.activeCardId);
+      final validPreferredId = preferredId.isNotEmpty &&
+              (state.virtualCards.isEmpty ||
+                  state.virtualCards.any((c) => c.id == preferredId))
+          ? preferredId
+          : state.activeCardId;
+
+      if (!mounted) return;
+      if (isArmedNow != state.cardArmed ||
+          (isArmedNow && armedUntil != state.cardActiveUntilEpoch) ||
+          validPreferredId != state.activeCardId) {
+        state = state.copyWith(
+          cardArmed: isArmedNow,
+          cardActiveUntilEpoch: isArmedNow ? armedUntil : 0,
+          activeCardId: validPreferredId,
+          lastCardWalletSeq: armedSeq,
+          virtualCards: _syncCardsWithBalance(
+            state.virtualCards,
+            state.balance,
+            holderName: state.name,
+            activeCardOverride: validPreferredId,
+          ),
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistArmedWindow({
+    required int untilEpoch,
+    required String cardId,
+    int? walletSeq,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(kPrefsArmedUntil, untilEpoch);
+      await prefs.setString(kPrefsArmedCardId, cardId);
+      if (walletSeq != null) {
+        await prefs.setInt(kPrefsArmedWalletSeq, walletSeq);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _clearArmedWindow() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(kPrefsArmedUntil, 0);
+      await prefs.setString(kPrefsArmedCardId, '');
+    } catch (_) {}
   }
 
   /// Hydrates [UserState] from an authenticated [AccountRecord] in the
@@ -402,16 +484,41 @@ class UserNotifier extends StateNotifier<UserState> {
         ? await OfflineVoucherLedger.getLastCardSnapshot(account.cardId)
         : null;
 
+    int prefsArmedUntil = 0;
+    String prefsArmedCardId = '';
+    String prefsActiveCardId = '';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      prefsArmedUntil = prefs.getInt(kPrefsArmedUntil) ?? 0;
+      prefsArmedCardId = prefs.getString(kPrefsArmedCardId) ?? '';
+      prefsActiveCardId = prefs.getString(kPrefsActiveCardId) ?? '';
+    } catch (_) {}
+
+    final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final effectiveArmed = armed || prefsArmedUntil > nowEpoch;
+    final resolvedActiveCard = (() {
+      for (final candidate in [
+        prefsArmedCardId,
+        account.activeCardId,
+        prefsActiveCardId,
+      ]) {
+        if (candidate.isNotEmpty &&
+            (syncedCards.isEmpty || syncedCards.any((c) => c.id == candidate))) {
+          return candidate;
+        }
+      }
+      return syncedCards.isNotEmpty ? syncedCards.first.id : '';
+    })();
+
     state = UserState(
       name: account.name,
       email: account.email,
       balance: account.balance,
       transactions: account.transactions,
       virtualCards: syncedCards,
-      activeCardId: account.activeCardId.isNotEmpty
-          ? account.activeCardId
-          : (syncedCards.isNotEmpty ? syncedCards.first.id : ''),
-      cardArmed: armed,
+      activeCardId: resolvedActiveCard,
+      cardArmed: effectiveArmed,
       sessionTxnDone: false,
       cardId: account.cardId,
       pinRetriesLeft: account.pinRetriesLeft,
@@ -421,9 +528,10 @@ class UserNotifier extends StateNotifier<UserState> {
       cardRevoked: account.cardRevoked || prefsRevoked,
       lastCardWalletSeq: snap?.walletSeq ?? 0,
       cardSyncedBalance: snap?.balance,
-      cardActiveUntilEpoch: armed
-          ? (snap?.activeUntilEpoch ??
-              ((DateTime.now().millisecondsSinceEpoch ~/ 1000) + 300))
+      cardActiveUntilEpoch: effectiveArmed
+          ? (prefsArmedUntil > nowEpoch
+              ? prefsArmedUntil
+              : (snap?.activeUntilEpoch ?? (nowEpoch + 300)))
           : 0,
       singleTapAutoLock: singleTapAutoLock,
       escrowedVouchers: escrowed,
@@ -434,6 +542,7 @@ class UserNotifier extends StateNotifier<UserState> {
     List<CardData> cards,
     double newBalance, {
     String? holderName,
+    String? activeCardOverride,
   }) {
     final cleanUpper = (holderName ?? state.name).trim().toUpperCase();
     if (cards.isEmpty && cleanUpper.isNotEmpty) {
@@ -447,8 +556,9 @@ class UserNotifier extends StateNotifier<UserState> {
     }
     if (cards.isEmpty) return cards;
 
-    final activeId = state.activeCardId.isNotEmpty
-        ? state.activeCardId
+    final candidateActive = activeCardOverride ?? state.activeCardId;
+    final activeId = candidateActive.isNotEmpty
+        ? candidateActive
         : cards.first.id;
     return cards.map((c) {
       final resolvedHolder = cleanUpper.isNotEmpty ? cleanUpper : c.holderName;
@@ -461,17 +571,22 @@ class UserNotifier extends StateNotifier<UserState> {
 
   Future<void> _persistState() async {
     await AccountBackendService.syncAccountFromUserState(state);
-    if (state.email.isNotEmpty) {
+    try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('snfc_name', state.name);
-      await prefs.setString('snfc_email', state.email);
-      if (state.cardId.isNotEmpty) {
-        await prefs.setString('snfc_card_id', state.cardId);
+      if (state.activeCardId.isNotEmpty) {
+        await prefs.setString(kPrefsActiveCardId, state.activeCardId);
       }
-      if (state.jcopCardUid.isNotEmpty) {
-        await prefs.setString('snfc_jcop_uid', state.jcopCardUid);
+      if (state.email.isNotEmpty) {
+        await prefs.setString('snfc_name', state.name);
+        await prefs.setString('snfc_email', state.email);
+        if (state.cardId.isNotEmpty) {
+          await prefs.setString('snfc_card_id', state.cardId);
+        }
+        if (state.jcopCardUid.isNotEmpty) {
+          await prefs.setString('snfc_jcop_uid', state.jcopCardUid);
+        }
       }
-    }
+    } catch (_) {}
   }
 
   /// Verifies if the given cardId matches the registered card.
@@ -479,7 +594,13 @@ class UserNotifier extends StateNotifier<UserState> {
     return state.cardId.isNotEmpty && state.cardId == cardId;
   }
 
-  void topUp(double amount, {String source = 'Cash In'}) {
+  void topUp(
+    double amount, {
+    String source = 'Cash In',
+    String workspace = 'personal',
+    String category = '',
+    String cardUsed = '',
+  }) {
     if (amount <= 0) return;
     _hasManualMutation = true;
     final newBalance = state.balance + amount;
@@ -491,6 +612,9 @@ class UserNotifier extends StateNotifier<UserState> {
       color: const Color(0xFF0D9488),
       time: 'Just now',
       type: 'receive',
+      workspace: workspace,
+      category: category,
+      cardUsed: cardUsed,
     );
     state = state.copyWith(
       balance: newBalance,
@@ -508,6 +632,9 @@ class UserNotifier extends StateNotifier<UserState> {
     double amount, {
     String recipient = 'Transfer',
     String type = 'send',
+    String workspace = 'personal',
+    String category = '',
+    String cardUsed = '',
   }) {
     if (amount <= 0 || state.balance < amount) return;
     _hasManualMutation = true;
@@ -520,6 +647,9 @@ class UserNotifier extends StateNotifier<UserState> {
       color: const Color(0xFFF87171),
       time: 'Just now',
       type: type,
+      workspace: workspace,
+      category: category,
+      cardUsed: cardUsed,
     );
     state = state.copyWith(
       balance: newBalance,
@@ -539,6 +669,9 @@ class UserNotifier extends StateNotifier<UserState> {
     double amount, {
     String sender = 'Transfer',
     String type = 'receive',
+    String workspace = 'personal',
+    String category = '',
+    String cardUsed = '',
   }) {
     if (amount <= 0) return;
     _hasManualMutation = true;
@@ -551,6 +684,9 @@ class UserNotifier extends StateNotifier<UserState> {
       color: const Color(0xFF0D9488),
       time: 'Just now',
       type: type,
+      workspace: workspace,
+      category: category,
+      cardUsed: cardUsed,
     );
     state = state.copyWith(
       balance: newBalance,
@@ -613,9 +749,16 @@ class UserNotifier extends StateNotifier<UserState> {
         state.virtualCards,
         state.balance,
         holderName: state.name,
+        activeCardOverride: id,
       ),
     );
     _persistState();
+    if (state.cardArmed && state.cardActiveUntilEpoch > 0) {
+      _persistArmedWindow(
+        untilEpoch: state.cardActiveUntilEpoch,
+        cardId: id,
+      );
+    }
   }
 
   void armCard({
@@ -624,12 +767,24 @@ class UserNotifier extends StateNotifier<UserState> {
     int? walletSeq,
   }) {
     final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final resolvedUntil = activeUntilEpoch ?? (nowEpoch + 300);
+    final resolvedCardId = state.activeCardId.isNotEmpty
+        ? state.activeCardId
+        : (state.virtualCards.isNotEmpty
+            ? state.virtualCards.first.id
+            : 'card-tapat-primary');
     state = state.copyWith(
       cardArmed: true,
       sessionTxnDone: false,
-      cardActiveUntilEpoch: activeUntilEpoch ?? (nowEpoch + 300),
+      activeCardId: state.activeCardId.isNotEmpty ? state.activeCardId : resolvedCardId,
+      cardActiveUntilEpoch: resolvedUntil,
       cardSyncedBalance: () => syncedBalance ?? state.cardSyncedBalance,
       lastCardWalletSeq: walletSeq ?? state.lastCardWalletSeq,
+    );
+    _persistArmedWindow(
+      untilEpoch: resolvedUntil,
+      cardId: resolvedCardId,
+      walletSeq: walletSeq,
     );
   }
 
@@ -638,6 +793,7 @@ class UserNotifier extends StateNotifier<UserState> {
       cardArmed: false,
       cardActiveUntilEpoch: 0,
     );
+    _clearArmedWindow();
   }
 
   void completeTransaction() {
@@ -646,6 +802,7 @@ class UserNotifier extends StateNotifier<UserState> {
       sessionTxnDone: true,
       cardActiveUntilEpoch: 0,
     );
+    _clearArmedWindow();
   }
 
   Future<void> setSingleTapAutoLock(bool enabled) async {
@@ -657,6 +814,9 @@ class UserNotifier extends StateNotifier<UserState> {
   Future<void> recordOfflineTransferLoaded({
     required EscrowedVoucher voucher,
     required String recipientLabel,
+    String workspace = 'personal',
+    String category = '',
+    String cardUsed = '',
   }) async {
     final amount = voucher.amount;
     if (amount <= 0 || state.balance < amount) return;
@@ -670,6 +830,9 @@ class UserNotifier extends StateNotifier<UserState> {
       color: const Color(0xFFF59E0B),
       time: 'Loaded on Card',
       type: 'send',
+      workspace: workspace,
+      category: category,
+      cardUsed: cardUsed,
     );
     await OfflineVoucherLedger.saveEscrowedVoucher(voucher);
     final filteredEscrow = state.escrowedVouchers
@@ -697,6 +860,9 @@ class UserNotifier extends StateNotifier<UserState> {
     required String senderHandle,
     String? cardId,
     String? cardUid,
+    String workspace = 'personal',
+    String category = '',
+    String cardUsed = '',
   }) async {
     if (amount <= 0) return;
     _hasManualMutation = true;
@@ -711,6 +877,9 @@ class UserNotifier extends StateNotifier<UserState> {
       color: const Color(0xFF0D9488),
       time: 'Offline NFC',
       type: 'nfc',
+      workspace: workspace,
+      category: category,
+      cardUsed: cardUsed,
     );
     state = state.copyWith(
       balance: newBalance,
@@ -873,6 +1042,7 @@ class UserNotifier extends StateNotifier<UserState> {
   /// profile, balance, cards, and transaction history stored in the database.
   Future<void> signOut() async {
     _hasManualMutation = true;
+    await _clearArmedWindow();
     await AccountBackendService.syncAccountFromUserState(state);
     await AccountBackendService.signOut();
     state = UserState();

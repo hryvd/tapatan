@@ -24,6 +24,7 @@
 | **JavaCard Applet & Tools** | [`tapatan_card_applet/`](../tapatan_card_applet/) | JavaCard `TapatMFAApplet.java` + PC/SC Java | On-chip APDU state machine, OwnerPIN lock, hardware TRNG, Turing Multi-Tape Composition cipher, 128B EEPROM slot, GlobalPlatform installer (`install_applet.bat`), and PC/SC test harness. |
 | **CI/CD Pipeline** | [`.github/workflows/build-ios.yml`](../.github/workflows/build-ios.yml) | GitHub Actions (`ubuntu-latest` + `macos-15`) | Runs static analysis, 31 `tapatan_app` tests, `pos_app` protocol tests, `node -c server.js`, Android release APK build, and macOS unsigned iOS `.ipa` build. |
 | **Terminal & Maya Plan** | [`docs/TERMINAL_AND_MAYA_INTEGRATION_PLAN.md`](TERMINAL_AND_MAYA_INTEGRATION_PLAN.md) | Architecture Blueprint | End-to-end plan connecting card-bound account slots (`TCW2`) to Sar-E, SmartPOS, USB PC/SC readers, and automated Maya Business / QRPh / InstaPay / Vault rails. |
+| **Generational Leap Plan** | [`docs/TAPATAN_GENERATIONAL_LEAP_INNOVATION_PLAN.md`](TAPATAN_GENERATIONAL_LEAP_INNOVATION_PLAN.md) | Product & Innovation Blueprint | 4-phase consumer, MSME Business OS, deep-tech JCOP4/Biometric/CNN-LSTM, and open-loop BIN/SDK roadmap + implementation status. |
 
 ---
 

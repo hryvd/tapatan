@@ -2,9 +2,12 @@ import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/user_provider.dart';
+import '../services/generational_features.dart';
+import '../ui/digital_receipt_sheet.dart';
 import '../ui/shipbits_icons.dart';
 import '../ui/shipbits_ui.dart';
 import '../ui/tokens.dart';
@@ -20,6 +23,7 @@ class AnalyticsScreen extends ConsumerStatefulWidget {
 
 class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   String _timeframe = '7 Days';
+  String _workspaceFilter = 'all'; // 'all' | 'personal' | 'business'
   static const _timeframes = ['7 Days', '30 Days', 'Year'];
 
   String _peso(double amount) {
@@ -73,21 +77,18 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     return months[(m.month - 1) % 12];
   }
 
-  String _categoryOf(TransactionData t) {
-    final n = t.name.toLowerCase();
-    if (n.contains('sari') || n.contains('sar-e') || n.contains('store')) {
-      return 'Food & Sar-E';
-    }
-    if (t.type == 'nfc') return 'NFC Taps';
-    return 'Transfers';
-  }
-
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(userProvider);
+    final genPrefs = ref.watch(generationalPrefsProvider);
     final now = DateTime.now();
     final start = _startDate(now);
     final n = _bucketCount;
+
+    final filteredTxs = user.transactions.where((tx) {
+      if (_workspaceFilter == 'all') return true;
+      return genPrefs.effectiveWorkspaceFor(tx) == _workspaceFilter;
+    }).toList();
 
     final incomeBuckets = List<double>.filled(n, 0);
     final spendBuckets = List<double>.filled(n, 0);
@@ -95,9 +96,10 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
 
     var totalSpent = 0.0;
     var totalIncome = 0.0;
+    var totalVat = 0.0;
 
-    for (var i = 0; i < user.transactions.length; i++) {
-      final tx = user.transactions[i];
+    for (var i = 0; i < filteredTxs.length; i++) {
+      final tx = filteredTxs[i];
       final ts = _timeOf(tx, i);
       final idx = _bucketOf(ts, start);
       if (idx < 0 || idx >= n) continue;
@@ -109,13 +111,22 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         final v = tx.amount.abs();
         spendBuckets[idx] += v;
         totalSpent += v;
-        final cat = _categoryOf(tx);
+        final cat = genPrefs.effectiveCategoryFor(tx);
         catMap[cat] = (catMap[cat] ?? 0) + v;
+        final rec = DigitalReceiptBuilder.fromTransaction(
+          tx,
+          holderName: user.name,
+          workspace: genPrefs.effectiveWorkspaceFor(tx),
+          category: cat,
+          defaultCardName: user.activeCard?.provider ?? 'Tapat Smart Card',
+          business: genPrefs.businessProfile,
+        );
+        totalVat += rec.vatAmount;
       }
     }
 
-    final hasData = user.transactions.isNotEmpty &&
-        (totalIncome > 0 || totalSpent > 0);
+    final hasData =
+        filteredTxs.isNotEmpty && (totalIncome > 0 || totalSpent > 0);
     final net = totalIncome - totalSpent;
 
     var maxY = 0.0;
@@ -173,6 +184,49 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
             ],
           ),
           const SizedBox(height: 14),
+
+          // Workspace Mode Ledger Filter (All / Personal / Business)
+          Row(
+            children: [
+              for (final entry in [
+                ('all', 'All Activity'),
+                ('personal', 'Personal'),
+                ('business', 'Business'),
+              ])
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                        right: entry.$1 == 'business' ? 0 : 8),
+                    child: PressScale(
+                      onTap: () => setState(() => _workspaceFilter = entry.$1),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        height: 34,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: _workspaceFilter == entry.$1
+                              ? T.tealPale
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(99),
+                          boxShadow: T.pillShadow,
+                        ),
+                        child: Text(
+                          entry.$2,
+                          style: T.text(
+                            11.5,
+                            w: T.w700,
+                            color: _workspaceFilter == entry.$1
+                                ? T.tealPressed
+                                : T.inkMuted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
 
           // Shipbits GooTabs Timeframe Switcher
           ShipbitsGooTabs(
@@ -352,11 +406,20 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('Income vs. spend', style: T.text(14, w: T.w800)),
+                      Expanded(
+                        child: Text(
+                          'Income vs. spend',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: T.text(14, w: T.w800),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
                       Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           _legendDot(T.tealBright, 'Income'),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 10),
                           _legendDot(T.skyDeep, 'Spend'),
                         ],
                       ),
@@ -517,9 +580,16 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Text(e.key,
+                                  Expanded(
+                                    child: Text(
+                                      e.key,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: T.text(11.5,
-                                          w: T.w600, color: T.inkSub)),
+                                          w: T.w600, color: T.inkSub),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
                                   Text('$pct%',
                                       style: T.text(11.5,
                                           w: T.w700, color: T.ink)),
@@ -545,6 +615,101 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                 ),
               ),
             ],
+
+            // BIR Digital e-OR & CSV Tax Export Summary
+            const SizedBox(height: 14),
+            Glass(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('BIR Digital e-OR Ledger',
+                                style: T.text(14, w: T.w800)),
+                            Text(
+                              genPrefs.businessProfile.businessName.isNotEmpty
+                                  ? '${genPrefs.businessProfile.businessName} · ${filteredTxs.length} records'
+                                  : '${filteredTxs.length} e-OR records · Est. 12% VAT ${_peso(totalVat)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: T.text(11.5, color: T.inkMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Btn.text(
+                        'Export BIR CSV',
+                        variant: BtnVariant.glass,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        onTap: () async {
+                          final csv = DigitalReceiptBuilder.exportBirCsv(
+                            filteredTxs,
+                            workspaceOf: genPrefs.effectiveWorkspaceFor,
+                            categoryOf: genPrefs.effectiveCategoryFor,
+                            defaultCardName: user.activeCard?.provider ??
+                                'Tapat Smart Card',
+                            holderName: user.name,
+                            business: genPrefs.businessProfile,
+                          );
+                          await Clipboard.setData(ClipboardData(text: csv));
+                          if (!context.mounted) return;
+                          showToast(
+                            context,
+                            'BIR CSV copied (${filteredTxs.length} records)',
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  for (final tx in filteredTxs.take(4))
+                    InkWell(
+                      onTap: () =>
+                          showDigitalReceiptSheet(context, ref, tx, user),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    tx.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: T.text(12.5, w: T.w700),
+                                  ),
+                                  Text(
+                                    '${genPrefs.effectiveWorkspaceFor(tx).toUpperCase()} · ${genPrefs.effectiveCategoryFor(tx)}',
+                                    style: T.mono(9.5, color: T.inkSubtle),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              _peso(tx.amount),
+                              style: T.mono(
+                                12,
+                                w: T.w700,
+                                color: tx.amount >= 0 ? T.teal : T.ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ],
         ],
       ),

@@ -367,6 +367,21 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (!widget.isOval)
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 3),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: T.tealPale,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                'OCR AUTO-DETECT',
+                                style: T.mono(9,
+                                    w: T.w700, color: T.tealPressed, ls: 0.9),
+                              ),
+                            ),
                           Text(widget.title, style: T.text(14, w: T.w700)),
                           Text(
                             widget.subtitle,
@@ -485,6 +500,59 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (accepted && analysis.detectedIdType != null) ...[
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: T.tealPale,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: const Icon(
+                        LucideIcons.scanLine,
+                        size: 16,
+                        color: T.teal,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'OCR DETECTED TYPE',
+                            style: T.mono(9,
+                                w: T.w700, color: T.tealPressed, ls: 0.7),
+                          ),
+                          Text(
+                            analysis.detectedIdType!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: T.text(13.5, w: T.w800, color: T.ink),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (analysis.maskedIdNumber != null)
+                      Text(
+                        analysis.maskedIdNumber!,
+                        style: T.mono(10.5, w: T.w700, color: T.tealDark),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -495,17 +563,17 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
                 const SizedBox(width: 8),
                 _statusPill(
                   ok: goodId,
-                  label: goodId ? 'ID recognized' : 'ID not verified',
+                  label: goodId ? 'OCR verified' : 'ID not verified',
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Text(
               accepted
                   ? analysis.summary
                   : (analysis.failureReason ?? 'Please retake ID photo'),
               style: T.text(
-                12.5,
+                12,
                 w: T.w600,
                 color: accepted ? T.tealPressed : T.amberText,
               ),
@@ -530,7 +598,14 @@ class _CameraCaptureOverlayState extends State<CameraCaptureOverlay>
                     child: Btn.text(
                       'Use ID Photo',
                       width: double.infinity,
-                      onTap: () => Navigator.of(context).pop(_capturedPath),
+                      onTap: () => Navigator.of(context).pop(
+                        IdCaptureResult(
+                          path: _capturedPath!,
+                          detectedIdType: analysis.detectedIdType,
+                          maskedIdNumber: analysis.maskedIdNumber,
+                          analysis: analysis,
+                        ),
+                      ),
                     ),
                   ),
                 ],

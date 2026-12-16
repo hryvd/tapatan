@@ -1542,17 +1542,12 @@ class _FloatingToastBannerState extends State<_FloatingToastBanner>
 
   @override
   Widget build(BuildContext context) {
-    final orbGradient = widget.isError
-        ? const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFFDA4AF), Color(0xFFFB7185), Color(0xFFE11D48)],
-          )
-        : const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF99F6E4), T.tealMint, T.teal],
-          );
+    final badgeBg = widget.isError
+        ? const Color(0x28FBBF24)
+        : Colors.white.withValues(alpha: 0.12);
+    final iconColor = widget.isError
+        ? const Color(0xFFFDE68A)
+        : T.tealMint;
 
     return AnimatedBuilder(
       animation: _slide,
@@ -1585,15 +1580,15 @@ class _FloatingToastBannerState extends State<_FloatingToastBanner>
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
               child: Container(
-                padding: const EdgeInsets.fromLTRB(12, 10, 16, 10),
+                padding: const EdgeInsets.fromLTRB(11, 9, 15, 9),
                 decoration: BoxDecoration(
-                  color: const Color(0xEA0F172A),
+                  color: const Color(0xE80F172A),
                   borderRadius: BorderRadius.circular(24),
                   border: Border.all(
                     color: widget.isError
-                        ? const Color(0x40FB7185)
-                        : const Color(0x2EFFFFFF),
-                    width: 0.9,
+                        ? const Color(0x30FB7185)
+                        : const Color(0x24FFFFFF),
+                    width: 0.85,
                   ),
                   boxShadow: T.strongShadow,
                 ),
@@ -1601,31 +1596,25 @@ class _FloatingToastBannerState extends State<_FloatingToastBanner>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
-                      width: 28,
-                      height: 28,
+                      width: 22,
+                      height: 22,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        gradient: orbGradient,
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x29FFFFFF),
-                            blurRadius: 6,
-                          ),
-                        ],
+                        color: badgeBg,
                       ),
                       child: Center(
                         child: ShipbitsMonoIcon(
                           name: widget.isError
                               ? MonoIconName.bell
                               : MonoIconName.touch,
-                          size: 15,
-                          active: true,
-                          primaryColor: const Color(0xFF0B131E),
-                          accentColor: Colors.white,
+                          size: 12.5,
+                          active: false,
+                          primaryColor: iconColor,
+                          accentColor: iconColor.withValues(alpha: 0.72),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 9),
                     Flexible(
                       child: Text(
                         widget.message,

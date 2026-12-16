@@ -36,7 +36,9 @@ class NfcFlowScreen extends StatefulWidget {
   final String? userHandle;
   final double? userBalance;
   final int accountSlot;
+  final String? activeCardName;
   final bool singleTapAutoLock;
+  final double? highRiskThreshold;
   final ValueChanged<Map<String, dynamic>>? onActivatedCard;
   final ValueChanged<Map<String, dynamic>>? onPosSpendReconciled;
 
@@ -50,7 +52,9 @@ class NfcFlowScreen extends StatefulWidget {
     this.userHandle,
     this.userBalance,
     this.accountSlot = 0,
+    this.activeCardName,
     this.singleTapAutoLock = false,
+    this.highRiskThreshold,
     this.onActivatedCard,
     this.onPosSpendReconciled,
   });
@@ -135,9 +139,10 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
   double get _amount => double.tryParse(_amountStr.trim()) ?? 0;
 
   String _authLevel() {
+    final adaptiveHigh = widget.highRiskThreshold ?? highThreshold;
     if (_amount < microThreshold) return 'micro';
     if (_amount < mediumThreshold) return 'low';
-    if (_amount < highThreshold) return 'medium';
+    if (_amount < adaptiveHigh) return 'medium';
     return 'high';
   }
 
@@ -461,7 +466,10 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
                 children: [
                   const SizedBox(height: 16),
                   Text(
-                    'TAPATAN SMART CARD',
+                    widget.activeCardName != null &&
+                            widget.activeCardName!.trim().isNotEmpty
+                        ? 'TAPATAN SMART CARD · ${widget.activeCardName!.trim().toUpperCase()}'
+                        : 'TAPATAN SMART CARD',
                     style: T.mono(10.5, w: T.w700, color: T.skyDeep, ls: 1.3),
                   ),
                   const SizedBox(height: 4),
@@ -514,13 +522,14 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
   }
 
   Widget _buildAmountSheetBody() {
+    final adaptiveHigh = widget.highRiskThreshold ?? highThreshold;
     final tierLabel = _amount <= 0
         ? 'Enter amount to compute verification tier'
         : _amount < mediumThreshold
             ? 'Standard Tap · No PIN required (< ₱500)'
-            : _amount < highThreshold
+            : _amount < adaptiveHigh
                 ? 'Elevated Tier · Requires Card PIN (≥ ₱500)'
-                : 'High-Value Tier · Card PIN + Email OTP (≥ ₱1,000)';
+                : 'High-Value Tier · Card PIN + Email OTP (≥ ₱${adaptiveHigh.toStringAsFixed(0)})';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -608,7 +617,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
           children: [
             Expanded(
               child: Text(
-                'Enter 6-digit PIN${_amount >= highThreshold ? ' · Step 1 of 2' : ''}',
+                'Enter 6-digit PIN${_amount >= (widget.highRiskThreshold ?? highThreshold) ? ' · Step 1 of 2' : ''}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: T.text(13, w: T.w600, color: T.inkMuted),

@@ -449,9 +449,14 @@ class AccountBackendService {
 
   /// Initializes the persistent database, loads configuration, and migrates any
   /// real legacy account while purging stale `"Richard"` placeholders.
-  static Future<void> initialize() async {
-    if (_initialized) return;
+  static Future<void> initialize({bool forceReload = false}) async {
+    if (_initialized && !forceReload) return;
     final prefs = await SharedPreferences.getInstance();
+    if (forceReload) {
+      try {
+        await prefs.reload();
+      } catch (_) {}
+    }
 
     // 1. Load config
     final rawCfg = prefs.getString(_kConfigPrefsKey);
@@ -746,7 +751,15 @@ class AccountBackendService {
     return summaries.isNotEmpty ? summaries.first.email : '';
   }
 
-  /// Lists all registered accounts stored in the database (most recent login first).
+  /// Returns the most recently signed-in account record (if any).
+  static Future<AccountRecord?> getRememberedAccount({
+    bool forceReload = false,
+  }) async {
+    await initialize(forceReload: forceReload);
+    final email = await getLastSignedInEmail();
+    if (email.isEmpty) return null;
+    return _accountsCache[email];
+  }
   static Future<List<AccountSummary>> listSavedAccounts() async {
     await initialize();
     final list = _accountsCache.values

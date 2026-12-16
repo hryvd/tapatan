@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'screens/auth_screen.dart';
+import 'screens/card_tap_popup_screen.dart';
 import 'screens/security_info_screen.dart';
 import 'screens/main_shell.dart';
 import 'ui/motion.dart';
@@ -85,6 +86,13 @@ class BantayApp extends StatelessWidget {
       initialRoute: '/auth',
       onGenerateRoute: (settings) {
         switch (settings.name) {
+          case '/nfc-quick-activate':
+            return PageRouteBuilder<void>(
+              opaque: false,
+              barrierColor: Colors.transparent,
+              settings: settings,
+              pageBuilder: (_, _, _) => const CardTapPopupScreen(),
+            );
           case '/main':
             return CardFlightPageRoute(
               settings: settings,

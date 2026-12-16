@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/user_provider.dart';
 import '../services/account_backend_service.dart';
+import '../services/generational_features.dart';
 import '../services/nfc_service.dart';
 import '../ui/card_nfc_scanner.dart';
 import '../ui/chip_wallet_sheet.dart';
@@ -167,41 +168,184 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           Consumer(
             builder: (ctx, sheetRef, _) {
               final current = sheetRef.watch(userProvider);
-              return Glass(
-                radius: 20,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Single-Tap Auto-Lock',
-                            style: T.text(13, w: T.w700),
+              final genPrefs = sheetRef.watch(generationalPrefsProvider);
+              final express = genPrefs.expressTransit;
+              final threshold = genPrefs.businessProfile.adaptiveRiskThreshold;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Glass(
+                    radius: 20,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Single-Tap Auto-Lock',
+                                style: T.text(13, w: T.w700),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Automatically lock your card right after one payment tap',
+                                style: T.text(11, color: T.inkSub),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Automatically lock your card right after one payment tap',
-                            style: T.text(11, color: T.inkSub),
+                        ),
+                        Switch.adaptive(
+                          value: current.singleTapAutoLock,
+                          activeTrackColor: T.teal,
+                          onChanged: (val) async {
+                            await sheetRef
+                                .read(userProvider.notifier)
+                                .setSingleTapAutoLock(val);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Glass(
+                    radius: 20,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Express Transit Micro-Slot',
+                                    style: T.text(13, w: T.w700),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    express.enabled
+                                        ? 'Active cap: ₱${express.capAmount.toStringAsFixed(0)}/day'
+                                        : 'Capped micro-tap rail without full vault unlock',
+                                    style: T.text(11, color: T.inkSub),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Switch.adaptive(
+                              value: express.enabled,
+                              activeTrackColor: T.teal,
+                              onChanged: (val) async {
+                                await sheetRef
+                                    .read(generationalPrefsProvider.notifier)
+                                    .toggleExpressTransit(val);
+                              },
+                            ),
+                          ],
+                        ),
+                        if (express.enabled) ...[
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [50, 150, 300].map((cap) {
+                              final sel = express.capAmount.round() == cap;
+                              return Expanded(
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                      right: cap == 300 ? 0 : 6),
+                                  child: PressScale(
+                                    onTap: () => sheetRef
+                                        .read(
+                                            generationalPrefsProvider.notifier)
+                                        .setExpressCap(cap.toDouble()),
+                                    child: Container(
+                                      height: 32,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: sel ? T.tealPale : T.inputFill,
+                                        borderRadius:
+                                            BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        '₱$cap',
+                                        style: T.mono(
+                                          11,
+                                          w: T.w700,
+                                          color: sel ? T.tealDark : T.inkMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
                           ),
                         ],
-                      ),
+                      ],
                     ),
-                    Switch.adaptive(
-                      value: current.singleTapAutoLock,
-                      activeTrackColor: T.teal,
-                      onChanged: (val) async {
-                        await sheetRef
-                            .read(userProvider.notifier)
-                            .setSingleTapAutoLock(val);
-                      },
+                  ),
+                  const SizedBox(height: 10),
+                  Glass(
+                    radius: 20,
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Adaptive CNN-LSTM Step-Up',
+                          style: T.text(13, w: T.w700),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Require high-security OTP verification at or above ₱${threshold.toStringAsFixed(0)}',
+                          style: T.text(11, color: T.inkSub),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [500, 1000, 2500, 5000].map((amt) {
+                            final sel = threshold.round() == amt;
+                            return Expanded(
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                    right: amt == 5000 ? 0 : 6),
+                                child: PressScale(
+                                  onTap: () => sheetRef
+                                      .read(generationalPrefsProvider.notifier)
+                                      .updateBusinessProfile(
+                                        adaptiveRiskThreshold: amt.toDouble(),
+                                      ),
+                                  child: Container(
+                                    height: 32,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: sel ? T.skyPale : T.inputFill,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      '₱${amt >= 1000 ? '${amt ~/ 1000}k' : amt}',
+                                      style: T.mono(
+                                        11,
+                                        w: T.w700,
+                                        color: sel ? T.skyText : T.inkMuted,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               );
             },
           ),
@@ -220,8 +364,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   monoIcon: MonoIconName.key,
                   title: 'Security & Protection',
                   subtitle: 'How tap@tan protects your card and wallet',
-                  bg: T.tealPale,
+                  bg: T.trackBg,
                   fg: T.teal,
+                  iconBoxSize: 32,
+                  iconSize: 14.5,
+                  subtle: true,
                   onTap: () {
                     Navigator.pop(context);
                     if (widget.onOpenSecurity != null) {
@@ -241,8 +388,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   monoIcon: MonoIconName.lock,
                   title: 'Change 6-digit PIN',
                   subtitle: 'Update your sign-in and card payment PIN',
-                  bg: T.skyPale,
+                  bg: T.trackBg,
                   fg: T.skyDeep,
+                  iconBoxSize: 32,
+                  iconSize: 14.5,
+                  subtle: true,
                   onTap: () {
                     Navigator.pop(context);
                     _openPinModal(user);
@@ -254,8 +404,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   monoIcon: MonoIconName.touch,
                   title: 'Re-sync Smart Card',
                   subtitle: 'Refresh account data on your physical card',
-                  bg: T.cyanPale,
+                  bg: T.trackBg,
                   fg: T.cyan600,
+                  iconBoxSize: 32,
+                  iconSize: 14.5,
+                  subtle: true,
                   onTap: () {
                     Navigator.pop(context);
                     _openResyncCardSheet(user);
@@ -267,8 +420,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   monoIcon: MonoIconName.database,
                   title: 'Inspect Card Details',
                   subtitle: 'View live card wallet sync state',
-                  bg: T.bluePale,
+                  bg: T.trackBg,
                   fg: T.blueText,
+                  iconBoxSize: 32,
+                  iconSize: 14.5,
+                  subtle: true,
                   onTap: () async {
                     showToast(context, 'Hold your card to inspect details…');
                     final res = await NfcService.inspectCardWallet();
@@ -290,13 +446,32 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
                 const Divider(height: 1, thickness: 1, color: T.divider),
                 _SettingsTile(
+                  icon: LucideIcons.store,
+                  monoIcon: MonoIconName.work,
+                  title: 'Business Profile & TIN',
+                  subtitle: 'Set business name & TIN for BIR e-OR',
+                  bg: T.trackBg,
+                  fg: T.skyDeep,
+                  iconBoxSize: 32,
+                  iconSize: 14.5,
+                  subtle: true,
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openBusinessProfileSheet();
+                  },
+                ),
+                const Divider(height: 1, thickness: 1, color: T.divider),
+                _SettingsTile(
                   icon: LucideIcons.shieldAlert,
                   monoIcon: MonoIconName.bell,
                   title: 'Report Lost Card',
                   subtitle: 'Immediately block card payments',
-                  bg: const Color(0x1AE11D48),
+                  bg: const Color(0x14E11D48),
                   fg: const Color(0xFFBE123C),
                   titleColor: const Color(0xFFBE123C),
+                  iconBoxSize: 32,
+                  iconSize: 14.5,
+                  subtle: true,
                   onTap: () {
                     Navigator.pop(context);
                     _openRevokeSheet();
@@ -311,6 +486,48 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               'tap@tan · Version 3.0',
               style: T.text(11.5, color: T.inkFaint),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openBusinessProfileSheet() {
+    final current = ref.read(generationalPrefsProvider).businessProfile;
+    final bizCtrl = TextEditingController(text: current.businessName);
+    final tinCtrl = TextEditingController(text: current.tin);
+    showAppSheet(
+      context,
+      title: 'Business Profile & TIN',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Field(
+            label: 'Registered business name',
+            controller: bizCtrl,
+            hint: 'e.g. Dela Cruz Trading / Sar-E Hub',
+          ),
+          Field(
+            label: 'BIR TIN (optional)',
+            mono: true,
+            controller: tinCtrl,
+            hint: '000-000-000-000',
+          ),
+          const SizedBox(height: 6),
+          Btn.text(
+            'Save Business Profile',
+            width: double.infinity,
+            onTap: () async {
+              await ref
+                  .read(generationalPrefsProvider.notifier)
+                  .updateBusinessProfile(
+                    businessName: bizCtrl.text.trim(),
+                    tin: tinCtrl.text.trim(),
+                  );
+              if (!mounted) return;
+              Navigator.pop(context);
+              showToast(context, 'Business profile saved for e-OR');
+            },
           ),
         ],
       ),
@@ -621,8 +838,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             monoIcon: MonoIconName.settings,
             title: 'Settings',
             subtitle: 'Security, PIN, card controls & device sync',
-            bg: T.skyPale,
-            fg: T.skyDeep,
+            bg: T.trackBg,
+            fg: T.inkMuted,
+            iconBoxSize: 28,
+            iconSize: 13.5,
+            subtle: true,
             onTap: () => _openSettingsSheet(user),
           ),
         ),
@@ -658,6 +878,9 @@ class _SettingsTile extends StatelessWidget {
   final Color bg;
   final Color fg;
   final Color? titleColor;
+  final double iconBoxSize;
+  final double iconSize;
+  final bool subtle;
   final VoidCallback onTap;
 
   const _SettingsTile({
@@ -668,6 +891,9 @@ class _SettingsTile extends StatelessWidget {
     required this.bg,
     required this.fg,
     this.titleColor,
+    this.iconBoxSize = 36,
+    this.iconSize = 16,
+    this.subtle = false,
     required this.onTap,
   });
 
@@ -681,23 +907,23 @@ class _SettingsTile extends StatelessWidget {
         child: Row(
           children: [
             Container(
-              width: 38,
-              height: 38,
+              width: iconBoxSize,
+              height: iconBoxSize,
               decoration: BoxDecoration(
                 color: bg,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(subtle ? 9 : 12),
               ),
               child: monoIcon != null
                   ? Center(
                       child: ShipbitsMonoIcon(
                         name: monoIcon!,
-                        size: 18,
-                        active: true,
+                        size: iconSize,
+                        active: !subtle,
                         primaryColor: fg,
-                        accentColor: fg.withValues(alpha: 0.45),
+                        accentColor: fg.withValues(alpha: subtle ? 0.55 : 0.45),
                       ),
                     )
-                  : Icon(icon, color: fg, size: 18),
+                  : Icon(icon, color: fg, size: iconSize),
             ),
             const SizedBox(width: 12),
             Expanded(

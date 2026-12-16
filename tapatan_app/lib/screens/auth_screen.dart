@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/user_provider.dart';
 import '../services/account_backend_service.dart';
 import '../services/card_wallet_protocol.dart';
+import '../services/id_document_analyzer.dart';
 import '../services/nfc_service.dart';
 import '../ui/card_nfc_scanner.dart';
 import '../ui/motion.dart';
@@ -64,6 +66,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
   // Real KYC Step 4 state
   String? _capturedIdPath;
+  String? _capturedIdType;
+  String? _capturedIdMask;
   bool _faceVerified = false;
   bool _handleManuallyEdited = false;
 
@@ -667,18 +671,29 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
   }
 
   Future<void> _captureValidId() async {
-    final path = await Navigator.of(context).push<String?>(
+    final result = await Navigator.of(context).push<dynamic>(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (_) => const CameraCaptureOverlay(
-          title: 'Capture Valid ID',
-          subtitle: 'Passport, UMID, or Driver\'s License',
+          title: 'Scan Valid ID',
+          subtitle: 'Auto-detects National ID, License, Passport & OR/CR',
         ),
       ),
     );
-    if (!mounted) return;
-    if (path != null && path.isNotEmpty) {
-      setState(() => _capturedIdPath = path);
+    if (!mounted || result == null) return;
+    if (result is IdCaptureResult && result.path.isNotEmpty) {
+      setState(() {
+        _capturedIdPath = result.path;
+        _capturedIdType = result.detectedIdType ?? 'Government Valid ID';
+        _capturedIdMask = result.maskedIdNumber;
+      });
+      showToast(context, '${_capturedIdType!} verified via OCR');
+    } else if (result is String && result.isNotEmpty) {
+      setState(() {
+        _capturedIdPath = result;
+        _capturedIdType = 'Government Valid ID';
+        _capturedIdMask = null;
+      });
       showToast(context, 'ID document captured');
     }
   }
@@ -2224,23 +2239,51 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
   }
 
   Widget _buildForgeStep4Seal() {
-    final kycDone = _capturedIdPath != null && _faceVerified;
+    final hasId = _capturedIdPath != null;
+    final kycDone = hasId && _faceVerified;
+    final doneCount = (hasId ? 1 : 0) + (_faceVerified ? 1 : 0);
+    final hasPreviewFile = hasId && File(_capturedIdPath!).existsSync();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text(
-                'STEP 4 OF 4 · BIOMETRIC SEAL',
-                style: T.mono(10, w: T.w700, color: T.skyDeep, ls: 1.4),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'STEP 4 OF 4 · BIOMETRIC SEAL',
+                      style: T.mono(10, w: T.w700, color: T.skyDeep, ls: 1.4),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Verify ID & seal your card.',
+                      style: T.text(20, w: T.w800, ls: -0.5),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 3),
-              Text(
-                'Seal & bind your card.',
-                style: T.text(20, w: T.w800, ls: -0.5),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: kycDone ? T.tealPale : T.trackBg,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  '$doneCount / 2 Checks',
+                  style: T.mono(
+                    10.5,
+                    w: T.w700,
+                    color: kycDone ? T.tealPressed : T.inkMuted,
+                  ),
+                ),
               ),
             ],
           ),
@@ -2248,44 +2291,125 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         PressScale(
           onTap: _captureValidId,
           child: Glass(
-            kind: _capturedIdPath != null ? GlassKind.tint : GlassKind.glass,
+            kind: hasId ? GlassKind.tint : GlassKind.strong,
+            radius: 24,
             padding: const EdgeInsets.all(16),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: _capturedIdPath != null ? T.tealPale : T.skyPale,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(
-                    _capturedIdPath != null
-                        ? LucideIcons.check
-                        : LucideIcons.camera,
-                    color: _capturedIdPath != null ? T.tealDark : T.skyDeep,
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Capture valid ID photo',
-                          style: T.text(14, w: T.w700)),
-                      const SizedBox(height: 2),
-                      Text(
-                        _capturedIdPath != null
-                            ? 'ID document verified ✓'
-                            : 'Passport, UMID or driver\'s license',
-                        style: T.text(11.5, color: T.inkSubtle),
+                Row(
+                  children: [
+                    if (hasPreviewFile)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.file(
+                          File(_capturedIdPath!),
+                          width: 56,
+                          height: 38,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: T.tealPale,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Icon(LucideIcons.check,
+                                color: T.tealDark, size: 22),
+                          ),
+                        ),
+                      )
+                    else
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: hasId ? T.tealPale : T.skyPale,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          hasId ? LucideIcons.check : LucideIcons.scanLine,
+                          color: hasId ? T.tealDark : T.skyDeep,
+                          size: 21,
+                        ),
                       ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            hasId
+                                ? (_capturedIdType ?? 'Government Valid ID')
+                                : 'Scan Valid ID · Auto-OCR',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: T.text(14.5, w: T.w800),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            hasId
+                                ? (_capturedIdMask != null
+                                    ? 'OCR verified · $_capturedIdMask'
+                                    : 'OCR document check passed')
+                                : 'Camera automatically identifies ID type',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: T.text(
+                              11.5,
+                              w: hasId ? T.w600 : T.w500,
+                              color: hasId ? T.tealPressed : T.inkSubtle,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: hasId ? T.tealPale : T.inputFill,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        hasId ? 'Rescan' : 'Scan',
+                        style: T.mono(
+                          10.5,
+                          w: T.w700,
+                          color: hasId ? T.tealPressed : T.skyDeep,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (!hasId) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final docLabel in const [
+                        'National ID',
+                        "Driver's License",
+                        'Passport',
+                        'UMID',
+                        'LTO OR/CR',
+                      ])
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: T.trackBg,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            docLabel,
+                            style: T.text(10.5, w: T.w600, color: T.inkSub),
+                          ),
+                        ),
                     ],
                   ),
-                ),
-                const Icon(LucideIcons.chevronRight,
-                    size: 16, color: T.inkSubtle),
+                ],
               ],
             ),
           ),
@@ -2294,7 +2418,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         PressScale(
           onTap: _startFaceLiveness,
           child: Glass(
-            kind: _faceVerified ? GlassKind.tint : GlassKind.glass,
+            kind: _faceVerified ? GlassKind.tint : GlassKind.strong,
+            radius: 24,
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
@@ -2308,7 +2433,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   child: Icon(
                     _faceVerified ? LucideIcons.check : LucideIcons.scanFace,
                     color: _faceVerified ? T.tealDark : T.skyDeep,
-                    size: 22,
+                    size: 21,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -2316,14 +2441,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Start live face verification',
-                          style: T.text(14, w: T.w700)),
+                      Text('Live face liveness',
+                          style: T.text(14.5, w: T.w800)),
                       const SizedBox(height: 2),
                       Text(
                         _faceVerified
-                            ? 'ML Kit liveness confirmed ✓'
+                            ? 'Liveness confirmed ✓'
                             : 'Center → Blink → Smile',
-                        style: T.text(11.5, color: T.inkSubtle),
+                        style: T.text(
+                          11.5,
+                          w: _faceVerified ? T.w600 : T.w500,
+                          color: _faceVerified ? T.tealPressed : T.inkSubtle,
+                        ),
                       ),
                     ],
                   ),

@@ -85,6 +85,8 @@ DATE OF BIRTH: 1994/05/12
     );
     expect(dlEval.isAccepted, isTrue, reason: dlEval.failureReason);
     expect(dlEval.hasIdPortrait, isTrue);
+    expect(dlEval.detectedIdType, "Driver's License");
+    expect(dlEval.maskedIdNumber, isNotNull);
 
     // 2. Passport MRZ document even without portrait detector hit
     final passportSignals = IdDocumentAnalyzer.classifyIdOcrText('''
@@ -102,6 +104,58 @@ P1234567A8PHL9503141F3005128<<<<<<<<<<<<<<04
       relativeFaceWidths: const [],
     );
     expect(passportEval.isAccepted, isTrue, reason: passportEval.failureReason);
+    expect(passportEval.detectedIdType, 'Philippine Passport');
+
+    // 2b. PhilSys National ID
+    final philSysSignals = IdDocumentAnalyzer.classifyIdOcrText('''
+REPUBLIC OF THE PHILIPPINES
+PHILIPPINE IDENTIFICATION CARD
+PHILSYS NUMBER: 1234-5678-9012-3456
+LAST NAME: SANTOS
+GIVEN NAME: MARIA
+DATE OF BIRTH: 1998/02/14
+''');
+    final philSysEval = IdDocumentAnalyzer.evaluateSignals(
+      quality: goodQuality,
+      text: philSysSignals,
+      relativeFaceWidths: const [0.18],
+    );
+    expect(philSysEval.isAccepted, isTrue, reason: philSysEval.failureReason);
+    expect(philSysEval.detectedIdType, 'PhilSys National ID');
+    expect(philSysEval.maskedIdNumber, endsWith('3456'));
+
+    // 2c. UMID Card
+    final umidSignals = IdDocumentAnalyzer.classifyIdOcrText('''
+REPUBLIC OF THE PHILIPPINES
+UNIFIED MULTI-PURPOSE ID
+CRN: 0111-2345678-9
+SURNAME: CRUZ
+''');
+    final umidEval = IdDocumentAnalyzer.evaluateSignals(
+      quality: goodQuality,
+      text: umidSignals,
+      relativeFaceWidths: const [0.2],
+    );
+    expect(umidEval.isAccepted, isTrue, reason: umidEval.failureReason);
+    expect(umidEval.detectedIdType, 'UMID Card');
+
+    // 2d. LTO OR/CR document (no portrait needed)
+    final orcrSignals = IdDocumentAnalyzer.classifyIdOcrText('''
+REPUBLIC OF THE PHILIPPINES
+LAND TRANSPORTATION OFFICE
+CERTIFICATE OF REGISTRATION (OR/CR)
+MV FILE NO: 1301-00001234567
+PLATE NO: ABC1234
+CHASSIS NO: MH1234567890
+DATE ISSUED: 2025/04/01
+''');
+    final orcrEval = IdDocumentAnalyzer.evaluateSignals(
+      quality: goodQuality,
+      text: orcrSignals,
+      relativeFaceWidths: const [],
+    );
+    expect(orcrEval.isAccepted, isTrue, reason: orcrEval.failureReason);
+    expect(orcrEval.detectedIdType, 'LTO OR/CR');
 
     // 3. Random grocery store receipt (text present, no ID markers, no face portrait) -> rejected
     final receiptSignals = IdDocumentAnalyzer.classifyIdOcrText('''

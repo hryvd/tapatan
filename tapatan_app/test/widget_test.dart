@@ -5,9 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:secure_nfc_pay/providers/user_provider.dart';
+import 'package:secure_nfc_pay/providers/wallet_cards_provider.dart';
 import 'package:secure_nfc_pay/screens/analytics_screen.dart';
 import 'package:secure_nfc_pay/screens/auth_screen.dart';
 import 'package:secure_nfc_pay/screens/camera_capture_overlay.dart';
+import 'package:secure_nfc_pay/screens/card_tap_popup_screen.dart';
 import 'package:secure_nfc_pay/screens/face_liveness_screen.dart';
 import 'package:secure_nfc_pay/screens/home_screen.dart';
 import 'package:secure_nfc_pay/screens/nfc_flow_screen.dart';
@@ -927,7 +929,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('ShipbitsWallet opens, closes, switches leather, and selects cards cleanly at 360x780 & 390x844', (tester) async {
+  testWidgets('Circular-arc ShipbitsWallet syncs Home and Cards cleanly without open/close buttons at 360x780 & 390x844', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await AccountBackendService.initialize();
 
@@ -940,7 +942,7 @@ void main() {
           child: MaterialApp(home: Scaffold(body: VirtualCardsScreen())),
         ),
       );
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 500));
       final container =
           ProviderScope.containerOf(tester.element(find.byType(VirtualCardsScreen)));
       container.read(userProvider.notifier).addVirtualCard(
@@ -967,30 +969,152 @@ void main() {
               colors: const [Color(0xFF1E3A8A), Color(0xFF0284C7)],
             ),
           );
-      await tester.pump(const Duration(milliseconds: 700));
+      container.read(userProvider.notifier).addVirtualCard(
+            CardData(
+              id: 'card-maya-virtual',
+              provider: 'Maya Virtual',
+              cardNumber: '4111 •••• •••• 1122',
+              holderName: 'TAPAT MEMBER',
+              expiry: '08/30',
+              cvv: '554',
+              type: 'visa',
+              colors: const [Color(0xFF0F766E), Color(0xFF14B8A6)],
+            ),
+          );
+      container.read(userProvider.notifier).setActiveCard('card-tapat-primary');
+      await tester.pump(const Duration(milliseconds: 600));
 
       expect(find.byType(ShipbitsWallet), findsOneWidget);
-      expect(find.text('close'), findsOneWidget);
+      expect(find.text('open'), findsNothing);
+      expect(find.text('close'), findsNothing);
+      expect(find.bySemanticsLabel('Open wallet'), findsNothing);
+      expect(find.bySemanticsLabel('Close wallet'), findsNothing);
 
-      await tester.tap(find.bySemanticsLabel('Close wallet'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('open'), findsOneWidget);
-
-      await tester.tap(find.bySemanticsLabel('Open wallet'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('close'), findsOneWidget);
-
+      // Select sibling card along the circular arc
       await tester.tap(find.bySemanticsLabel(RegExp(r'Select UnionBank Go')));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
-      expect(find.bySemanticsLabel(RegExp(r'Return UnionBank Go')), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(container.read(userProvider).activeCardId, 'card-extra-wallet');
+      expect(
+        find.bySemanticsLabel(RegExp(r'Active card UnionBank Go')),
+        findsOneWidget,
+      );
 
+      // Leather choice shares via walletLeatherProvider
       await tester.tap(find.bySemanticsLabel('brown wallet leather'));
       await tester.pump(const Duration(milliseconds: 100));
+      expect(container.read(walletLeatherProvider), WalletLeatherFinish.brown);
+      expect(tester.takeException(), isNull);
+
+      // Switch to HomeScreen sharing the same container and verify exact wallet parity
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: Scaffold(body: HomeScreen())),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ShipbitsWallet), findsOneWidget);
+      expect(find.text('open'), findsNothing);
+      expect(find.text('close'), findsNothing);
+      expect(
+        tester.widgetList<Hero>(find.byType(Hero)).where((h) => h.tag == kHeroCardTag).length,
+        1,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp(r'Active card UnionBank Go')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     }
 
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+  });
+
+  testWidgets('Android home NFC tap popup activates the active card from Cards page & Home header icons are compact', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await AccountBackendService.initialize();
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    container.read(userProvider.notifier).addVirtualCard(
+          CardData(
+            id: 'card-tapat-primary',
+            provider: 'Tapat Smart Card',
+            cardNumber: '4532 •••• •••• 8821',
+            holderName: 'ELENA REYES',
+            expiry: '12/29',
+            cvv: '882',
+            type: 'visa',
+            colors: const [Color(0xFF0369A1), Color(0xFF0891B2)],
+          ),
+        );
+    container.read(userProvider.notifier).addVirtualCard(
+          CardData(
+            id: 'card-bpi',
+            provider: 'BPI Savings',
+            cardNumber: '5412 •••• •••• 9912',
+            holderName: 'ELENA REYES',
+            expiry: '10/29',
+            cvv: '321',
+            type: 'bank',
+            colors: const [Color(0xFF1E3A8A), Color(0xFF0284C7)],
+          ),
+        );
+    container.read(userProvider.notifier).setActiveCard('card-bpi');
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: CardTapPopupScreen(
+            initialTapPayload: {
+              'hasTag': true,
+              'uid': '04:7A:93:E2:10:88:01',
+              'isTapatanCard': true,
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Activate BPI Savings?'), findsOneWidget);
+    expect(container.read(userProvider).cardArmed, isFalse);
+
+    await tester.tap(find.text('Activate Card'));
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(container.read(userProvider).cardArmed, isTrue);
+    expect(container.read(userProvider).activeCardId, 'card-bpi');
+    expect(find.text('BPI Savings Active'), findsOneWidget);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(UserNotifier.kPrefsArmedUntil) ?? 0, greaterThan(0));
+    expect(prefs.getString(UserNotifier.kPrefsArmedCardId), 'card-bpi');
+
+    // HomeScreen uses smaller calm bell & lock buttons (<= 32px)
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: Scaffold(body: HomeScreen())),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    final headerIconBtns = tester.widgetList<GlassIconBtn>(find.byType(GlassIconBtn));
+    expect(headerIconBtns.length, greaterThanOrEqualTo(2));
+    for (final b in headerIconBtns) {
+      expect(b.size, lessThanOrEqualTo(32));
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('ShipbitsGooTabs, RollingNumber, StorageMeter, and SmoothAccordion work cleanly', (tester) async {

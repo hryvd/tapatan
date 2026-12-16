@@ -55,6 +55,9 @@ class IdTextSignals {
   final bool hasStructuredIdNumber;
   final bool hasDatePattern;
   final int score;
+  final String? detectedIdType;
+  final String? maskedIdNumber;
+  final double typeConfidence;
 
   const IdTextSignals({
     required this.rawText,
@@ -65,6 +68,9 @@ class IdTextSignals {
     required this.hasStructuredIdNumber,
     required this.hasDatePattern,
     required this.score,
+    this.detectedIdType,
+    this.maskedIdNumber,
+    this.typeConfidence = 0.0,
   });
 
   const IdTextSignals.empty()
@@ -75,7 +81,10 @@ class IdTextSignals {
         hasMrz = false,
         hasStructuredIdNumber = false,
         hasDatePattern = false,
-        score = 0;
+        score = 0,
+        detectedIdType = null,
+        maskedIdNumber = null,
+        typeConfidence = 0.0;
 
   bool get hasSufficientText => lineCount >= 2 && charCount >= 14;
 }
@@ -102,7 +111,26 @@ class IdDocumentAnalysis {
     this.failureReason,
   });
 
+  String? get detectedIdType => text.detectedIdType;
+  String? get maskedIdNumber => text.maskedIdNumber;
+  double get typeConfidence => text.typeConfidence;
+
   bool get isAccepted => quality.isGoodPicture && isValidId;
+}
+
+/// Value returned by [CameraCaptureOverlay] upon verified ID scan confirmation.
+class IdCaptureResult {
+  final String path;
+  final String? detectedIdType;
+  final String? maskedIdNumber;
+  final IdDocumentAnalysis? analysis;
+
+  const IdCaptureResult({
+    required this.path,
+    this.detectedIdType,
+    this.maskedIdNumber,
+    this.analysis,
+  });
 }
 
 /// Analyzes luminance, contrast, glare, sharpness, and edge detail on [bytes].
@@ -274,6 +302,17 @@ class IdDocumentAnalyzer {
     'tin',
     'phl',
     'card',
+    'lto',
+    'certificate of registration',
+    'official receipt',
+    'or/cr',
+    'mv file',
+    'plate no',
+    'chassis',
+    'engine',
+    'motor vehicle',
+    'prc',
+    'student',
   ];
 
   static final RegExp _keywordBoundCache = RegExp(r'\s+');
@@ -286,6 +325,105 @@ class IdDocumentAnalyzer {
     r'\b(?:\d{2,4}[-/]\d{2}[-/]\d{2,4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{4})\b',
     caseSensitive: false,
   );
+
+  static ({String? idType, double confidence}) _detectIdType(
+    String normLower,
+    bool hasMrz,
+  ) {
+    bool hasAny(List<String> needles) {
+      for (final needle in needles) {
+        if (needle.contains(' ') || needle.contains('/') || needle.contains('<')) {
+          if (normLower.contains(needle)) return true;
+        } else if (RegExp('\\b${RegExp.escape(needle)}\\b').hasMatch(normLower)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (hasMrz || hasAny(['passport', 'pasaporte', 'department of foreign affairs'])) {
+      return (idType: 'Philippine Passport', confidence: hasMrz ? 0.98 : 0.90);
+    }
+    if (hasAny([
+      'certificate of registration',
+      'official receipt',
+      'or/cr',
+      'mv file',
+      'chassis no',
+      'engine no',
+      'motor vehicle',
+    ])) {
+      return (idType: 'LTO OR/CR', confidence: 0.94);
+    }
+    if (hasAny([
+      "driver's license",
+      'drivers license',
+      "driver's licence",
+      'dl codes',
+      'non-professional',
+      'professional driver',
+    ]) || (hasAny(['land transportation office', 'lto']) && hasAny(['license', 'licence', 'driver']))) {
+      return (idType: "Driver's License", confidence: 0.95);
+    }
+    if (hasAny([
+      'philsys',
+      'philid',
+      'philippine identification',
+      'pambansang pagkakakilanlan',
+      'philippine statistics authority',
+      'psn',
+    ])) {
+      return (idType: 'PhilSys National ID', confidence: 0.94);
+    }
+    if (hasAny(['unified multi-purpose', 'umid', 'common reference number'])) {
+      return (idType: 'UMID Card', confidence: 0.92);
+    }
+    if (hasAny(['professional regulation commission', 'prc'])) {
+      return (idType: 'PRC Professional ID', confidence: 0.90);
+    }
+    if (hasAny(['philippine postal', 'postal id', 'phlpost'])) {
+      return (idType: 'Postal ID', confidence: 0.88);
+    }
+    if (hasAny(['social security system', 'sss'])) {
+      return (idType: 'SSS ID', confidence: 0.86);
+    }
+    if (hasAny(['gsis', 'government service insurance'])) {
+      return (idType: 'GSIS eCard', confidence: 0.86);
+    }
+    if (hasAny(['philhealth', 'philippine health insurance'])) {
+      return (idType: 'PhilHealth ID', confidence: 0.86);
+    }
+    if (hasAny(['comelec', 'commission on elections', "voter's", 'voters'])) {
+      return (idType: "Voter's ID", confidence: 0.85);
+    }
+    if (hasAny(['bureau of internal revenue', 'tax identification', 'tin'])) {
+      return (idType: 'TIN ID', confidence: 0.84);
+    }
+    if (hasAny(['student id', 'student no', 'university', 'college'])) {
+      return (idType: 'Student / School ID', confidence: 0.78);
+    }
+    return (idType: null, confidence: 0.0);
+  }
+
+  static String? _extractMaskedIdNumber(String rawText) {
+    final upper = rawText.toUpperCase();
+    for (final m in _structuredIdRe.allMatches(upper)) {
+      final token = (m.group(0) ?? '').trim();
+      final digits = RegExp(r'\d').allMatches(token).length;
+      if (digits >= 4) {
+        if (token.length <= 4) return token;
+        final visibleTail = token.substring(token.length - 4);
+        final prefix = token.length >= 8 ? '${token.substring(0, 3)}-' : '';
+        return '$prefix••••$visibleTail';
+      }
+    }
+    final plainNum = RegExp(r'\b\d{7,16}\b').firstMatch(upper);
+    if (plainNum != null) {
+      final token = plainNum.group(0)!;
+      return '••••${token.substring(token.length - 4)}';
+    }
+    return null;
+  }
 
   /// Classifies recognized OCR text for government / identity document traits.
   static IdTextSignals classifyIdOcrText(String rawText) {
@@ -305,7 +443,7 @@ class IdDocumentAnalyzer {
         trimmed.toLowerCase().replaceAll(_keywordBoundCache, ' ');
     final matched = <String>[];
     for (final kw in _idKeywords) {
-      if (kw.contains(' ')) {
+      if (kw.contains(' ') || kw.contains('/')) {
         if (normLower.contains(kw)) matched.add(kw);
       } else {
         if (RegExp('\\b${RegExp.escape(kw)}\\b').hasMatch(normLower)) {
@@ -319,9 +457,12 @@ class IdDocumentAnalyzer {
         ) ||
         RegExp(r'\b\d{7,16}\b').hasMatch(trimmed);
     final hasDatePattern = _dateRe.hasMatch(trimmed);
+    final typeMatch = _detectIdType(normLower, hasMrz);
+    final maskedNum = _extractMaskedIdNumber(trimmed);
 
     var score = 0;
     if (hasMrz) score += 3;
+    if (typeMatch.idType != null) score += 3;
     score += math.min(6, matched.length * 2);
     if (hasStructuredIdNumber) score += 2;
     if (hasDatePattern) score += 2;
@@ -336,6 +477,9 @@ class IdDocumentAnalyzer {
       hasStructuredIdNumber: hasStructuredIdNumber,
       hasDatePattern: hasDatePattern,
       score: score,
+      detectedIdType: typeMatch.idType,
+      maskedIdNumber: maskedNum,
+      typeConfidence: typeMatch.confidence,
     );
   }
 
@@ -396,6 +540,7 @@ class IdDocumentAnalyzer {
     final hasStrongGovIdText = text.score >= 5 &&
         (text.matchedKeywords.length >= 2 ||
             text.hasMrz ||
+            text.detectedIdType != null ||
             (text.matchedKeywords.isNotEmpty &&
                 (text.hasStructuredIdNumber || text.hasDatePattern)));
 
@@ -413,16 +558,30 @@ class IdDocumentAnalyzer {
       );
     }
 
-    final kwLabel = text.matchedKeywords.isNotEmpty
-        ? text.matchedKeywords.take(2).map((k) => k.toUpperCase()).join(' · ')
-        : '${text.lineCount} text lines';
-    final summary = hasIdPortrait
-        ? 'Photo ✓ · $kwLabel'
-        : 'ID text ✓ · $kwLabel';
+    final resolvedType = text.detectedIdType ?? 'Government Valid ID';
+    final effectiveText = text.detectedIdType == null
+        ? IdTextSignals(
+            rawText: text.rawText,
+            lineCount: text.lineCount,
+            charCount: text.charCount,
+            matchedKeywords: text.matchedKeywords,
+            hasMrz: text.hasMrz,
+            hasStructuredIdNumber: text.hasStructuredIdNumber,
+            hasDatePattern: text.hasDatePattern,
+            score: text.score,
+            detectedIdType: resolvedType,
+            maskedIdNumber: text.maskedIdNumber,
+            typeConfidence: 0.72,
+          )
+        : text;
+    final numTag = effectiveText.maskedIdNumber != null
+        ? ' · ${effectiveText.maskedIdNumber}'
+        : '';
+    final summary = '$resolvedType verified via OCR$numTag';
 
     return IdDocumentAnalysis(
       quality: quality,
-      text: text,
+      text: effectiveText,
       detectedFaces: relativeFaceWidths.length,
       hasIdPortrait: hasIdPortrait,
       looksLikeSelfieOnly: false,

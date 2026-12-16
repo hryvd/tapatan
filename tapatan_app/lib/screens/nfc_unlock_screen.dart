@@ -21,6 +21,7 @@ class NfcUnlockScreen extends StatefulWidget {
   final String? userHandle;
   final double? userBalance;
   final int accountSlot;
+  final String? activeCardName;
   final bool singleTapAutoLock;
   final ValueChanged<Map<String, dynamic>>? onActivatedCard;
   final ValueChanged<Map<String, dynamic>>? onPosSpendReconciled;
@@ -35,6 +36,7 @@ class NfcUnlockScreen extends StatefulWidget {
     this.userHandle,
     this.userBalance,
     this.accountSlot = 0,
+    this.activeCardName,
     this.singleTapAutoLock = false,
     this.onActivatedCard,
     this.onPosSpendReconciled,
@@ -283,6 +285,20 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
+                    if (widget.activeCardName != null &&
+                        widget.activeCardName!.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          'ACTIVE CARD · ${widget.activeCardName!.trim().toUpperCase()}',
+                          style: T.mono(
+                            9.5,
+                            w: T.w700,
+                            color: T.skyDeep,
+                            ls: 0.7,
+                          ),
+                        ),
+                      ),
                     Text(
                       'Enter your PIN on the card chip or tap your card.',
                       textAlign: TextAlign.center,
