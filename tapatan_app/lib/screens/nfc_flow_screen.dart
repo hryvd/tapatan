@@ -632,6 +632,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
               compact: true,
               handle: handle,
               litPads: _pinStr.length,
+              hardwareInteraction: false,
               chipError: _errorMsg.isNotEmpty,
               badge: 'ENTER PIN',
               interactive: false,

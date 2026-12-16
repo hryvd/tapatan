@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/user_provider.dart';
+import '../ui/shipbits_icons.dart';
+import '../ui/shipbits_ui.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import '../utils/lucide_icons.dart';
@@ -160,47 +162,28 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                 kind: GlassKind.pill,
                 width: 40,
                 height: 40,
-                child: const Icon(LucideIcons.trendingUp,
-                    color: T.teal, size: 20),
+                child: const ShipbitsMonoIcon(
+                  name: MonoIconName.layers,
+                  size: 19,
+                  active: true,
+                  primaryColor: T.teal,
+                  accentColor: T.tealMint,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 14),
 
-          // Timeframe Switcher (#E5EFF3 track with white active pill)
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: T.trackBg,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Row(
-              children: _timeframes.map((tf) {
-                final sel = _timeframe == tf;
-                return Expanded(
-                  child: GestureDetector(
-                    onTap: () => setState(() => _timeframe = tf),
-                    child: Container(
-                      height: 36,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: sel ? Colors.white : Colors.transparent,
-                        borderRadius: BorderRadius.circular(12),
-                        boxShadow: sel ? T.pillShadow : null,
-                      ),
-                      child: Text(
-                        tf,
-                        style: T.text(
-                          12.5,
-                          w: T.w700,
-                          color: sel ? T.ink : T.inkMuted,
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
+          // Shipbits GooTabs Timeframe Switcher
+          ShipbitsGooTabs(
+            labels: _timeframes,
+            selectedIndex: math.max(0, _timeframes.indexOf(_timeframe)),
+            icons: const [
+              MonoIconName.clock,
+              MonoIconName.layers,
+              MonoIconName.compass,
+            ],
+            onChanged: (i) => setState(() => _timeframe = _timeframes[i]),
           ),
           const SizedBox(height: 16),
 
@@ -241,9 +224,13 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  _peso(totalIncome),
-                  style: T.text(28, w: T.w800).copyWith(letterSpacing: -0.8),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: ShipbitsRollingNumber(
+                    text: _peso(totalIncome),
+                    style: T.text(28, w: T.w800).copyWith(letterSpacing: -0.8),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -269,11 +256,13 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                               ],
                             ),
                             const SizedBox(height: 4),
-                            Text(
-                              _peso(totalIncome),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: T.text(17, w: T.w800),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: ShipbitsRollingNumber(
+                                text: _peso(totalIncome),
+                                style: T.text(17, w: T.w800),
+                              ),
                             ),
                           ],
                         ),
@@ -301,11 +290,13 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                               ],
                             ),
                             const SizedBox(height: 4),
-                            Text(
-                              _peso(totalSpent),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: T.text(17, w: T.w800),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: ShipbitsRollingNumber(
+                                text: _peso(totalSpent),
+                                style: T.text(17, w: T.w800),
+                              ),
                             ),
                           ],
                         ),
@@ -330,8 +321,15 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                       color: T.skyPale,
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(LucideIcons.trendingUp,
-                        color: T.skyDeep, size: 22),
+                    child: const Center(
+                      child: ShipbitsMonoIcon(
+                        name: MonoIconName.layers,
+                        size: 22,
+                        active: true,
+                        primaryColor: T.skyDeep,
+                        accentColor: T.skyLight,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   Text('No activity yet', style: T.text(15.5, w: T.w800)),
@@ -445,6 +443,22 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                     Text('Where your wallet balance goes',
                         style: T.text(11.5, color: T.inkMuted)),
                     const SizedBox(height: 12),
+                    ShipbitsStorageMeter(
+                      caption: 'Total allocated spend',
+                      capacity: totalSpent,
+                      formatValue: _peso,
+                      segments: [
+                        for (var i = 0; i < sortedCats.length; i++)
+                          MeterSegment(
+                            label: sortedCats[i].key,
+                            value: sortedCats[i].value,
+                            color: bentoStyles[i % bentoStyles.length].bar,
+                            detail:
+                                '${totalSpent > 0 ? (sortedCats[i].value / totalSpent * 100).round() : 0}% of $_timeframe spending',
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
                     Wrap(
                       spacing: 10,
                       runSpacing: 10,

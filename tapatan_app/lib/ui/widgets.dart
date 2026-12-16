@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../utils/error_messages.dart';
 import '../utils/lucide_icons.dart';
 import 'card_nfc_scanner.dart';
+import 'shipbits_icons.dart';
 import 'tokens.dart';
 
 // ───────────────────────── Press animation ─────────────────────────
@@ -631,6 +633,8 @@ class _SlideToConfirmState extends State<SlideToConfirm>
 /// Circular glass-pill icon button (light surface with dark icon).
 class GlassIconBtn extends StatelessWidget {
   final IconData icon;
+  final MonoIconName? monoIcon;
+  final int monoTrigger;
   final VoidCallback? onTap;
   final double size;
   final double iconSize;
@@ -638,21 +642,35 @@ class GlassIconBtn extends StatelessWidget {
   const GlassIconBtn({
     super.key,
     required this.icon,
+    this.monoIcon,
+    this.monoTrigger = 0,
     this.onTap,
     this.size = 36,
     this.iconSize = 16,
     this.color,
   });
   @override
-  Widget build(BuildContext context) => PressScale(
-        onTap: onTap,
-        child: Glass(
-          kind: GlassKind.pill,
-          width: size,
-          height: size,
-          child: Icon(icon, size: iconSize, color: color ?? T.ink),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final fg = color ?? T.ink;
+    return PressScale(
+      onTap: onTap,
+      child: Glass(
+        kind: GlassKind.pill,
+        width: size,
+        height: size,
+        child: monoIcon != null
+            ? ShipbitsMonoIcon(
+                name: monoIcon!,
+                size: iconSize,
+                active: true,
+                trigger: monoTrigger,
+                primaryColor: fg,
+                accentColor: fg.withValues(alpha: 0.45),
+              )
+            : Icon(icon, size: iconSize, color: fg),
+      ),
+    );
+  }
 }
 
 // ───────────────────────── Inputs ─────────────────────────
@@ -1060,22 +1078,27 @@ class AppBackground extends StatelessWidget {
   }
 }
 
-// ───────────────────────── Apple Light Liquid Glass Bottom Nav ─────────────────────────
+// ───────────────────────── Shipbits Icon-Only Mono Dock Nav ─────────────────────────
 class NavTab {
   final String label;
   final IconData icon;
-  const NavTab(this.label, this.icon);
+  final MonoIconName monoIcon;
+  const NavTab(
+    this.label,
+    this.icon, {
+    this.monoIcon = MonoIconName.home,
+  });
 }
 
 const kNavTabs = [
-  NavTab('Home', LucideIcons.home),
-  NavTab('Cards', LucideIcons.creditCard),
-  NavTab('Sar-E', LucideIcons.store),
-  NavTab('Analytics', LucideIcons.barChart2),
-  NavTab('Profile', LucideIcons.user),
+  NavTab('Home', LucideIcons.home, monoIcon: MonoIconName.home),
+  NavTab('Cards', LucideIcons.creditCard, monoIcon: MonoIconName.wallet),
+  NavTab('Sar-E', LucideIcons.store, monoIcon: MonoIconName.package),
+  NavTab('Analytics', LucideIcons.barChart2, monoIcon: MonoIconName.layers),
+  NavTab('Profile', LucideIcons.user, monoIcon: MonoIconName.user),
 ];
 
-class AppBottomNav extends StatelessWidget {
+class AppBottomNav extends StatefulWidget {
   final int index;
   final ValueChanged<int> onTap;
   final List<NavTab> tabs;
@@ -1102,8 +1125,30 @@ class AppBottomNav extends StatelessWidget {
       );
 
   @override
+  State<AppBottomNav> createState() => _AppBottomNavState();
+}
+
+class _AppBottomNavState extends State<AppBottomNav> {
+  double? _scrubPos;
+  final Map<int, int> _triggers = {};
+
+  void _trigger(int i) {
+    _triggers[i] = (_triggers[i] ?? 0) + 1;
+  }
+
+  @override
+  void didUpdateWidget(AppBottomNav oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index) {
+      _trigger(widget.index);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final n = tabs.length;
+    final n = widget.tabs.length;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(T.rNav),
@@ -1113,7 +1158,7 @@ class AppBottomNav extends StatelessWidget {
         borderRadius: BorderRadius.circular(T.rNav),
         clipBehavior: Clip.antiAlias,
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
           child: Container(
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
@@ -1122,63 +1167,127 @@ class AppBottomNav extends StatelessWidget {
             ),
             child: LayoutBuilder(builder: (context, c) {
               final w = c.maxWidth / n;
-              return SizedBox(
-                height: 50,
-                child: Stack(
-                  children: [
-                    AnimatedPositioned(
-                      duration: const Duration(milliseconds: 300),
-                      curve: Curves.easeOutBack,
-                      left: w * index,
-                      width: w,
-                      top: 0,
-                      bottom: 0,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: T.navLensGradient,
-                          borderRadius: BorderRadius.circular(T.rNavItem),
+              return GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragUpdate: (d) {
+                  final pos = ((d.localPosition.dx / w) - 0.5).clamp(0.0, n - 1.0);
+                  setState(() => _scrubPos = pos);
+                },
+                onHorizontalDragEnd: (_) {
+                  if (_scrubPos != null) {
+                    final target = _scrubPos!.round().clamp(0, n - 1);
+                    setState(() {
+                      _scrubPos = null;
+                      _trigger(target);
+                    });
+                    widget.onTap(target);
+                  }
+                },
+                onHorizontalDragCancel: () => setState(() => _scrubPos = null),
+                child: SizedBox(
+                  height: 52,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      AnimatedPositioned(
+                        duration: reduce
+                            ? Duration.zero
+                            : const Duration(milliseconds: 300),
+                        curve: Curves.easeOutBack,
+                        left: w * widget.index,
+                        width: w,
+                        top: 0,
+                        bottom: 0,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: T.navLensGradient,
+                            borderRadius: BorderRadius.circular(T.rNavItem),
+                          ),
                         ),
                       ),
-                    ),
-                    Row(
-                      children: [
-                        for (var i = 0; i < n; i++)
-                          Expanded(
-                            child: Semantics(
-                              label: tabs[i].label,
-                              button: true,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => onTap(i),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    AnimatedScale(
-                                      duration: const Duration(milliseconds: 200),
-                                      scale: i == index ? 1.08 : 1.0,
-                                      child: Icon(
-                                        tabs[i].icon,
-                                        size: 21,
-                                        color: i == index ? T.teal : T.inkSub,
+                      Row(
+                        children: [
+                          for (var i = 0; i < n; i++)
+                            Expanded(
+                              child: Builder(builder: (_) {
+                                final isSelected = i == widget.index;
+                                final dist = _scrubPos != null
+                                    ? (i - _scrubPos!).abs()
+                                    : 99.0;
+                                final proximity = _scrubPos != null
+                                    ? math.max(0.0, 1.0 - 0.45 * dist)
+                                    : 0.0;
+                                final lift = reduce ? 0.0 : proximity;
+                                final scale = reduce
+                                    ? 1.0
+                                    : (isSelected ? 1.08 : 1.0) + 0.16 * lift;
+                                final dy = -4.0 * lift;
+
+                                return Semantics(
+                                  label: widget.tabs[i].label,
+                                  button: true,
+                                  selected: isSelected,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTapDown: (_) => setState(() => _scrubPos = i.toDouble()),
+                                    onTapCancel: () => setState(() => _scrubPos = null),
+                                    onTap: () {
+                                      setState(() {
+                                        _scrubPos = null;
+                                        _trigger(i);
+                                      });
+                                      widget.onTap(i);
+                                    },
+                                    child: Center(
+                                      child: AnimatedContainer(
+                                        duration: reduce
+                                            ? Duration.zero
+                                            : const Duration(milliseconds: 200),
+                                        curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                                        transform: Matrix4.translationValues(0, dy, 0),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            Transform.scale(
+                                              scale: scale,
+                                              child: ShipbitsMonoIcon(
+                                                name: widget.tabs[i].monoIcon,
+                                                size: 23,
+                                                active: isSelected,
+                                                trigger: _triggers[i] ?? 0,
+                                                primaryColor: isSelected
+                                                    ? T.teal
+                                                    : const Color(0xFF536374),
+                                                accentColor: isSelected
+                                                    ? T.tealMint
+                                                    : const Color(0xFF9FB0C2),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            AnimatedContainer(
+                                              duration: reduce
+                                                  ? Duration.zero
+                                                  : const Duration(milliseconds: 220),
+                                              width: isSelected ? 4 : 0,
+                                              height: 4,
+                                              decoration: const BoxDecoration(
+                                                color: T.teal,
+                                                shape: BoxShape.circle,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
-                                    const SizedBox(height: 1),
-                                    Text(
-                                      tabs[i].label,
-                                      style: T.text(
-                                        9.5,
-                                        w: i == index ? T.w700 : T.w600,
-                                        color: i == index ? T.teal : T.inkSub,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                                  ),
+                                );
+                              }),
                             ),
-                          ),
-                      ],
-                    ),
-                  ],
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               );
             }),
@@ -1433,10 +1542,17 @@ class _FloatingToastBannerState extends State<_FloatingToastBanner>
 
   @override
   Widget build(BuildContext context) {
-    final accent = widget.isError ? const Color(0xFFFB7185) : T.tealMint;
-    final badgeBg = widget.isError
-        ? const Color(0x33FB7185)
-        : const Color(0x332DD4BF);
+    final orbGradient = widget.isError
+        ? const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFFDA4AF), Color(0xFFFB7185), Color(0xFFE11D48)],
+          )
+        : const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF99F6E4), T.tealMint, T.teal],
+          );
 
     return AnimatedBuilder(
       animation: _slide,
@@ -1452,6 +1568,11 @@ class _FloatingToastBannerState extends State<_FloatingToastBanner>
       ),
       child: GestureDetector(
         onTap: widget.onDismiss,
+        onHorizontalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0).abs() > 140) {
+            widget.onDismiss();
+          }
+        },
         onVerticalDragEnd: (details) {
           if ((details.primaryVelocity ?? 0) < -120) {
             widget.onDismiss();
@@ -1484,14 +1605,24 @@ class _FloatingToastBannerState extends State<_FloatingToastBanner>
                       height: 28,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: badgeBg,
+                        gradient: orbGradient,
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x29FFFFFF),
+                            blurRadius: 6,
+                          ),
+                        ],
                       ),
-                      child: Icon(
-                        widget.isError
-                            ? LucideIcons.alertCircle
-                            : LucideIcons.check,
-                        size: 15,
-                        color: accent,
+                      child: Center(
+                        child: ShipbitsMonoIcon(
+                          name: widget.isError
+                              ? MonoIconName.bell
+                              : MonoIconName.touch,
+                          size: 15,
+                          active: true,
+                          primaryColor: const Color(0xFF0B131E),
+                          accentColor: Colors.white,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),

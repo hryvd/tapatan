@@ -12,6 +12,8 @@ import '../services/offline_voucher_ledger.dart';
 import '../ui/card_face.dart' as ui_card;
 import '../ui/card_nfc_scanner.dart';
 import '../ui/motion.dart';
+import '../ui/shipbits_icons.dart';
+import '../ui/shipbits_ui.dart';
 import '../ui/tapatan_brand.dart';
 import '../ui/tapat_card_3d.dart';
 import '../ui/tokens.dart';
@@ -43,6 +45,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _hideBalance = false;
   String _filter = 'all'; // all | nfc | sare | cashin
+  int _bellTrigger = 0;
 
   Timer? _armedTick;
   int _armedSecsLeft = 300;
@@ -177,6 +180,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     .topUp(amt, source: 'Cash In · Partner Outlet');
                 Navigator.pop(ctx);
                 showToast(context, '${_peso(amt)} added');
+                showShipbitsConfetti(context);
               },
             ),
           ],
@@ -976,6 +980,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               children: [
                 GlassIconBtn(
                   icon: LucideIcons.lockKeyhole,
+                  monoIcon: MonoIconName.lock,
                   color: T.skyText,
                   onTap: widget.onLockSession ??
                       () => showToast(context, 'Tap lock on main shell'),
@@ -985,11 +990,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   children: [
                     GlassIconBtn(
                       icon: LucideIcons.bell,
+                      monoIcon: MonoIconName.bell,
+                      monoTrigger: _bellTrigger,
                       color: T.ink,
-                      onTap: () => showToast(
-                        context,
-                        'Account protection active · No alerts',
-                      ),
+                      onTap: () {
+                        setState(() => _bellTrigger++);
+                        showToast(
+                          context,
+                          'Account protection active · No alerts',
+                        );
+                      },
                     ),
                     Positioned(
                       top: 7,
@@ -1064,7 +1074,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             child: const Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(LucideIcons.nfc, size: 17),
+                ShipbitsMonoIcon(
+                  name: MonoIconName.touch,
+                  size: 18,
+                  active: false,
+                  primaryColor: Colors.white,
+                  accentColor: T.tealMint,
+                ),
                 SizedBox(width: 6),
                 Text('Tap to Activate Card'),
               ],
@@ -1082,7 +1098,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(LucideIcons.nfc, size: 17),
+                        ShipbitsMonoIcon(
+                          name: MonoIconName.touch,
+                          size: 18,
+                          active: true,
+                          primaryColor: Colors.white,
+                          accentColor: T.tealMint,
+                        ),
                         SizedBox(width: 6),
                         Text('Tap to Pay'),
                       ],
@@ -1115,6 +1137,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           children: [
             _QuickActionTile(
               icon: LucideIcons.receive,
+              monoIcon: MonoIconName.archive,
               label: 'Receive',
               bg: T.tealPale,
               fg: T.teal,
@@ -1123,6 +1146,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             const SizedBox(width: 10),
             _QuickActionTile(
               icon: LucideIcons.send,
+              monoIcon: MonoIconName.send,
               label: 'Send',
               bg: T.skyPale,
               fg: T.skyDeep,
@@ -1131,6 +1155,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             const SizedBox(width: 10),
             _QuickActionTile(
               icon: LucideIcons.banknote,
+              monoIcon: MonoIconName.wallet,
               label: 'Cash In',
               bg: T.cyanPale,
               fg: T.cyan600,
@@ -1139,6 +1164,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             const SizedBox(width: 10),
             _QuickActionTile(
               icon: LucideIcons.scanLine,
+              monoIcon: MonoIconName.camera,
               label: 'Scan QR',
               bg: T.bluePale,
               fg: T.blueText,
@@ -1173,8 +1199,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       w: T.w600, color: T.inkMuted)),
                             ),
                             const SizedBox(width: 4),
-                            const Icon(LucideIcons.shieldCheckAlt,
-                                size: 18, color: T.teal),
+                            const ShipbitsMonoIcon(
+                              name: MonoIconName.key,
+                              size: 17,
+                              active: true,
+                              primaryColor: T.teal,
+                              accentColor: T.tealMint,
+                            ),
                           ],
                         ),
                         const SizedBox(height: 6),
@@ -1230,8 +1261,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       w: T.w600, color: T.inkMuted)),
                             ),
                             const SizedBox(width: 4),
-                            const Icon(LucideIcons.trendingUp,
-                                size: 18, color: T.skyDeep),
+                            const ShipbitsMonoIcon(
+                              name: MonoIconName.layers,
+                              size: 17,
+                              active: true,
+                              primaryColor: T.skyDeep,
+                              accentColor: T.skyLight,
+                            ),
                           ],
                         ),
                         const SizedBox(height: 6),
@@ -1376,45 +1412,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             style: T.text(11, w: T.w600, color: T.inkSubtle),
           ),
         ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final f in [
-                ('all', 'All'),
-                ('nfc', 'NFC Tap'),
-                ('sare', 'Sar-E'),
-                ('cashin', 'Cash In'),
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(right: 8, bottom: 12),
-                  child: PressScale(
-                    onTap: () => setState(() => _filter = f.$1),
-                    child: Container(
-                      height: 32,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: _filter == f.$1 ? T.ink : Colors.white,
-                        borderRadius: BorderRadius.circular(99),
-                        border: Border.all(
-                          color: _filter == f.$1 ? T.ink : T.surfaceBorder,
-                        ),
-                      ),
-                      child: Text(
-                        f.$2,
-                        style: T.text(
-                          12,
-                          w: T.w600,
-                          color: _filter == f.$1 ? Colors.white : T.inkMuted,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+        Builder(builder: (_) {
+          const filterKeys = ['all', 'nfc', 'sare', 'cashin'];
+          const filterLabels = ['All', 'NFC Tap', 'Sar-E', 'Cash In'];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: ShipbitsGooTabs(
+              labels: filterLabels,
+              selectedIndex: math.max(0, filterKeys.indexOf(_filter)),
+              onChanged: (i) => setState(() => _filter = filterKeys[i]),
+            ),
+          );
+        }),
         Glass(
           padding: EdgeInsets.zero,
           child: filtered.isEmpty
@@ -1444,6 +1453,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
 class _QuickActionTile extends StatelessWidget {
   final IconData icon;
+  final MonoIconName? monoIcon;
   final String label;
   final Color bg;
   final Color fg;
@@ -1451,6 +1461,7 @@ class _QuickActionTile extends StatelessWidget {
 
   const _QuickActionTile({
     required this.icon,
+    this.monoIcon,
     required this.label,
     required this.bg,
     required this.fg,
@@ -1476,7 +1487,17 @@ class _QuickActionTile extends StatelessWidget {
                   color: bg,
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: Icon(icon, color: fg, size: 20),
+                child: monoIcon != null
+                    ? Center(
+                        child: ShipbitsMonoIcon(
+                          name: monoIcon!,
+                          size: 20,
+                          active: true,
+                          primaryColor: fg,
+                          accentColor: fg.withValues(alpha: 0.48),
+                        ),
+                      )
+                    : Icon(icon, color: fg, size: 20),
               ),
               const SizedBox(height: 8),
               Text(
@@ -1505,9 +1526,9 @@ class _TransactionTile extends StatelessWidget {
     final isSare = tx.name.toLowerCase().contains('sar-e');
     final tileBg = pos ? T.tealPale : (isSare ? T.skyPale : T.inputFill);
     final tileFg = pos ? T.teal : (isSare ? T.skyDeep : T.inkMid);
-    final icon = isSare
-        ? LucideIcons.store
-        : (pos ? LucideIcons.arrowDownLeft : LucideIcons.arrowUpRight);
+    final monoIcon = isSare
+        ? MonoIconName.package
+        : (pos ? MonoIconName.archive : MonoIconName.send);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -1520,7 +1541,15 @@ class _TransactionTile extends StatelessWidget {
               color: tileBg,
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(icon, size: 18, color: tileFg),
+            child: Center(
+              child: ShipbitsMonoIcon(
+                name: monoIcon,
+                size: 18,
+                active: true,
+                primaryColor: tileFg,
+                accentColor: tileFg.withValues(alpha: 0.45),
+              ),
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -1637,12 +1666,10 @@ class _WalletPocketHero extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                       Flexible(
-                        child: Text(
-                          armed
+                        child: ShipbitsWordRoll(
+                          text: armed
                               ? 'TAPAT LIVE · $armedText'
                               : 'CARD IN WALLET',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: T.mono(
                             10.5,
                             w: T.w700,
@@ -1759,7 +1786,8 @@ class _WalletPocketHero extends StatelessWidget {
                     holder: holder,
                     cardNumber: cardNumber,
                     forgedPads: 6,
-                    litPads: armed ? 6 : 0,
+                    litPads: 6,
+                    hardwareInteraction: armed,
                     nfcActive: armed,
                     armed: armed,
                     badge: armed ? 'READY · TAPAT LIVE' : null,
@@ -1820,19 +1848,29 @@ class _WalletPocketHero extends StatelessWidget {
                                       FittedBox(
                                         fit: BoxFit.scaleDown,
                                         alignment: Alignment.centerLeft,
-                                        child: Text(
-                                          balance == null
-                                              ? '₱ ••••••'
-                                              : _formatBalance(balance!),
-                                          style: T.text(
-                                            30,
-                                            w: T.w800,
-                                            color: Colors.white,
-                                          ).copyWith(
-                                            letterSpacing: -0.9,
-                                            height: 1.02,
-                                          ),
-                                        ),
+                                        child: balance == null
+                                            ? Text(
+                                                '₱ ••••••',
+                                                style: T.text(
+                                                  30,
+                                                  w: T.w800,
+                                                  color: Colors.white,
+                                                ).copyWith(
+                                                  letterSpacing: -0.9,
+                                                  height: 1.02,
+                                                ),
+                                              )
+                                            : ShipbitsRollingNumber(
+                                                text: _formatBalance(balance!),
+                                                style: T.text(
+                                                  30,
+                                                  w: T.w800,
+                                                  color: Colors.white,
+                                                ).copyWith(
+                                                  letterSpacing: -0.9,
+                                                  height: 1.02,
+                                                ),
+                                              ),
                                       ),
                                       const SizedBox(height: 5),
                                       Text(
@@ -2379,7 +2417,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                                         ? CardScanState.scanning
                                         : CardScanState.idle,
                                     handle: widget.cardHandle,
-                                    litPads: _dragDy < -12 ? 6 : 3,
+                                    litPads: 6,
                                     maxCardWidth: 280,
                                     badge: _isSend
                                         ? 'OUTGOING TRANSFER'

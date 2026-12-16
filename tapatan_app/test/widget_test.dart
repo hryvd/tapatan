@@ -19,6 +19,9 @@ import 'package:secure_nfc_pay/services/account_backend_service.dart';
 import 'package:secure_nfc_pay/ui/card_face.dart' as ui_card;
 import 'package:secure_nfc_pay/ui/card_nfc_scanner.dart';
 import 'package:secure_nfc_pay/ui/motion.dart';
+import 'package:secure_nfc_pay/ui/shipbits_icons.dart';
+import 'package:secure_nfc_pay/ui/shipbits_ui.dart';
+import 'package:secure_nfc_pay/ui/shipbits_wallet.dart';
 import 'package:secure_nfc_pay/ui/tapatan_brand.dart';
 import 'package:secure_nfc_pay/ui/tapat_card_3d.dart';
 import 'package:secure_nfc_pay/ui/tokens.dart';
@@ -877,5 +880,262 @@ void main() {
     }
     await tester.pump(const Duration(seconds: 4));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Icon-only AppBottomNav renders 5 ShipbitsMonoIcon tabs with zero visible text labels', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var currentIdx = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (ctx, setState) => Scaffold(
+            backgroundColor: T.bg,
+            body: Stack(
+              children: [
+                const Center(child: Text('BODY')),
+                AppBottomNav.positioned(
+                  index: currentIdx,
+                  onTap: (next) => setState(() => currentIdx = next),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(
+      find.descendant(of: find.byType(AppBottomNav), matching: find.byType(ShipbitsMonoIcon)),
+      findsNWidgets(5),
+    );
+    expect(
+      find.descendant(of: find.byType(AppBottomNav), matching: find.byType(Text)),
+      findsNothing,
+    );
+    for (final label in ['Home', 'Cards', 'Sar-E', 'Analytics', 'Profile']) {
+      expect(find.bySemanticsLabel(label), findsOneWidget);
+    }
+
+    await tester.tap(find.bySemanticsLabel('Cards'));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(currentIdx, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ShipbitsWallet opens, closes, switches leather, and selects cards cleanly at 360x780 & 390x844', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await AccountBackendService.initialize();
+
+    for (final vp in [const Size(360, 780), const Size(390, 844)]) {
+      tester.view.physicalSize = vp;
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(home: Scaffold(body: VirtualCardsScreen())),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      final container =
+          ProviderScope.containerOf(tester.element(find.byType(VirtualCardsScreen)));
+      container.read(userProvider.notifier).addVirtualCard(
+            CardData(
+              id: 'card-tapat-primary',
+              provider: 'Tapat Smart Card',
+              cardNumber: '4532 •••• •••• 8821',
+              holderName: 'TAPAT MEMBER',
+              expiry: '12/29',
+              cvv: '882',
+              type: 'visa',
+              colors: const [Color(0xFF0369A1), Color(0xFF0891B2)],
+            ),
+          );
+      container.read(userProvider.notifier).addVirtualCard(
+            CardData(
+              id: 'card-extra-wallet',
+              provider: 'UnionBank Go',
+              cardNumber: '5412 •••• •••• 7744',
+              holderName: 'TAPAT MEMBER',
+              expiry: '10/29',
+              cvv: '321',
+              type: 'bank',
+              colors: const [Color(0xFF1E3A8A), Color(0xFF0284C7)],
+            ),
+          );
+      await tester.pump(const Duration(milliseconds: 700));
+
+      expect(find.byType(ShipbitsWallet), findsOneWidget);
+      expect(find.text('close'), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('Close wallet'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('open'), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('Open wallet'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('close'), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel(RegExp(r'Select UnionBank Go')));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.bySemanticsLabel(RegExp(r'Return UnionBank Go')), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('brown wallet leather'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.takeException(), isNull);
+    }
+
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  });
+
+  testWidgets('ShipbitsGooTabs, RollingNumber, StorageMeter, and SmoothAccordion work cleanly', (tester) async {
+    var tab = 0;
+    var amt = '₱1,250.00';
+    var open = true;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (_, setState) => Scaffold(
+            backgroundColor: T.bg,
+            body: Column(
+              children: [
+                ShipbitsGooTabs(
+                  labels: const ['Overview', 'Activity', 'Saved'],
+                  selectedIndex: tab,
+                  onChanged: (i) => setState(() => tab = i),
+                ),
+                ShipbitsRollingNumber(text: amt, style: T.text(24, w: T.w800)),
+                ShipbitsStorageMeter(
+                  caption: 'Total allocated spend',
+                  capacity: 1000,
+                  segments: const [
+                    MeterSegment(label: 'NFC Taps', value: 600, color: T.teal, detail: '60% of spend'),
+                    MeterSegment(label: 'Sar-E', value: 400, color: T.skyDeep, detail: '40% of spend'),
+                  ],
+                ),
+                ElevatedButton(
+                  onPressed: () => setState(() {
+                    amt = '₱2,480.50';
+                    open = !open;
+                  }),
+                  child: const Text('Update UI'),
+                ),
+                ShipbitsSmoothAccordion(
+                  expanded: open,
+                  child: const SizedBox(height: 48, child: Text('Accordion Body')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.bySemanticsLabel('₱1,250.00'), findsOneWidget);
+    expect(find.text('Accordion Body'), findsOneWidget);
+
+    await tester.tap(find.text('Activity'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tab, 1);
+
+    await tester.tap(find.text('NFC Taps').first);
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(find.text('60% of spend'), findsOneWidget);
+
+    // Reverse accordion rapidly
+    await tester.tap(find.text('Update UI'));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(find.text('Update UI'));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.bySemanticsLabel('₱2,480.50'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('TapatCard3D uses pure blue online, pure gold hardware, and locks pins inside scan', (tester) async {
+    List<Color> chipColors(WidgetTester t) {
+      final out = <Color>[];
+      final boxes = t.widgetList<DecoratedBox>(find.byType(DecoratedBox));
+      for (final b in boxes) {
+        final d = b.decoration;
+        if (d is BoxDecoration && d.gradient is LinearGradient) {
+          out.addAll((d.gradient! as LinearGradient).colors);
+        }
+      }
+      return out;
+    }
+
+    // 1. Online at rest -> pure blue, zero gold
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: TapatCard3D(
+            hardwareInteraction: false,
+            litPads: 6,
+            interactive: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.bySemanticsLabel(RegExp(r'blue pads forged, 6 active')), findsOneWidget);
+    final restColors = chipColors(tester);
+    expect(restColors, contains(const Color(0xFF38BDF8)));
+    expect(restColors, isNot(contains(const Color(0xFFF5D061))));
+    expect(restColors, isNot(contains(const Color(0xFFD4A63A))));
+
+    // 2. Online progressive PIN (3/6) -> still pure blue / deep blue, NEVER half gold half blue
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: TapatCard3D(
+            hardwareInteraction: false,
+            litPads: 3,
+            interactive: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(
+      find.bySemanticsLabel(RegExp(r'PIN progress: 3 of 6 digits · Hardware chip: 6 blue pads forged, 3 active')),
+      findsOneWidget,
+    );
+    final pinColors = chipColors(tester);
+    expect(pinColors, contains(const Color(0xFF38BDF8)));
+    expect(pinColors, contains(const Color(0xFF0F2138)));
+    expect(pinColors, isNot(contains(const Color(0xFFF5D061))));
+    expect(pinColors, isNot(contains(const Color(0xFFD4A63A))));
+
+    // 3. Hardware / NFC scan -> pure gold, NEVER blue
+    for (final st in CardScanState.values) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: CardNfcScanStage(
+                state: st,
+                handle: '@hw',
+                maxCardWidth: 260,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      final hwColors = chipColors(tester);
+      if (st != CardScanState.retry) {
+        expect(hwColors, contains(const Color(0xFFF5D061)));
+        expect(hwColors, isNot(contains(const Color(0xFF38BDF8))));
+      }
+      expect(find.bySemanticsLabel(RegExp(r'gold pads forged')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
   });
 }

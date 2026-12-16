@@ -8,6 +8,7 @@ import '../services/nfc_service.dart';
 import '../ui/card_nfc_scanner.dart';
 import '../ui/chip_wallet_sheet.dart';
 import '../ui/motion.dart';
+import '../ui/shipbits_icons.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import '../utils/error_messages.dart';
@@ -216,6 +217,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               children: [
                 _SettingsTile(
                   icon: LucideIcons.shieldCheckAlt,
+                  monoIcon: MonoIconName.key,
                   title: 'Security & Protection',
                   subtitle: 'How tap@tan protects your card and wallet',
                   bg: T.tealPale,
@@ -236,6 +238,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 const Divider(height: 1, thickness: 1, color: T.divider),
                 _SettingsTile(
                   icon: LucideIcons.lockKeyhole,
+                  monoIcon: MonoIconName.lock,
                   title: 'Change 6-digit PIN',
                   subtitle: 'Update your sign-in and card payment PIN',
                   bg: T.skyPale,
@@ -248,6 +251,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 const Divider(height: 1, thickness: 1, color: T.divider),
                 _SettingsTile(
                   icon: LucideIcons.refreshCw,
+                  monoIcon: MonoIconName.touch,
                   title: 'Re-sync Smart Card',
                   subtitle: 'Refresh account data on your physical card',
                   bg: T.cyanPale,
@@ -260,6 +264,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 const Divider(height: 1, thickness: 1, color: T.divider),
                 _SettingsTile(
                   icon: LucideIcons.cpu,
+                  monoIcon: MonoIconName.database,
                   title: 'Inspect Card Details',
                   subtitle: 'View live card wallet sync state',
                   bg: T.bluePale,
@@ -286,6 +291,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 const Divider(height: 1, thickness: 1, color: T.divider),
                 _SettingsTile(
                   icon: LucideIcons.shieldAlert,
+                  monoIcon: MonoIconName.bell,
                   title: 'Report Lost Card',
                   subtitle: 'Immediately block card payments',
                   bg: const Color(0x1AE11D48),
@@ -612,6 +618,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           padding: EdgeInsets.zero,
           child: _SettingsTile(
             icon: LucideIcons.settings,
+            monoIcon: MonoIconName.settings,
             title: 'Settings',
             subtitle: 'Security, PIN, card controls & device sync',
             bg: T.skyPale,
@@ -645,6 +652,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
 class _SettingsTile extends StatelessWidget {
   final IconData icon;
+  final MonoIconName? monoIcon;
   final String title;
   final String subtitle;
   final Color bg;
@@ -654,6 +662,7 @@ class _SettingsTile extends StatelessWidget {
 
   const _SettingsTile({
     required this.icon,
+    this.monoIcon,
     required this.title,
     required this.subtitle,
     required this.bg,
@@ -678,7 +687,17 @@ class _SettingsTile extends StatelessWidget {
                 color: bg,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(icon, color: fg, size: 18),
+              child: monoIcon != null
+                  ? Center(
+                      child: ShipbitsMonoIcon(
+                        name: monoIcon!,
+                        size: 18,
+                        active: true,
+                        primaryColor: fg,
+                        accentColor: fg.withValues(alpha: 0.45),
+                      ),
+                    )
+                  : Icon(icon, color: fg, size: 18),
             ),
             const SizedBox(width: 12),
             Expanded(

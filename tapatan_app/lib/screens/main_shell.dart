@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/user_provider.dart';
 import '../ui/motion.dart';
+import '../ui/shipbits_ui.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import 'analytics_screen.dart';
@@ -105,6 +106,7 @@ class _MainShellState extends ConsumerState<MainShell> {
     setState(() => _showNfcUnlock = false);
     if (mounted) {
       showToast(context, 'Card armed for 5 minutes');
+      showShipbitsConfetti(context);
     }
   }
 
@@ -138,6 +140,7 @@ class _MainShellState extends ConsumerState<MainShell> {
         context,
         'Approved · ₱${paidAmount.toStringAsFixed(2)} to $merchantName',
       );
+      showShipbitsConfetti(context);
     }
   }
 

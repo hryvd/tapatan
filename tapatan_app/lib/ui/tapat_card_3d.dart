@@ -62,6 +62,10 @@ class TapatCard3D extends StatefulWidget {
   final bool chipError;
   final bool nfcActive;
   final bool armed;
+  final bool? hardwareInteraction;
+  final double? scanBeamProgress;
+  final double? scanPulseProgress;
+  final bool scanSuccess;
   final String? badge;
   final String? cardNumber;
   final String? holder;
@@ -83,6 +87,10 @@ class TapatCard3D extends StatefulWidget {
     this.chipError = false,
     this.nfcActive = false,
     this.armed = false,
+    this.hardwareInteraction,
+    this.scanBeamProgress,
+    this.scanPulseProgress,
+    this.scanSuccess = false,
     this.badge,
     this.cardNumber,
     this.holder,
@@ -260,6 +268,7 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
     final radius = widget.compact ? 20.0 : 26.0;
     final pad = widget.compact ? 16.0 : 20.0;
     final activeWave = widget.nfcActive || widget.armed;
+    final isHardware = widget.hardwareInteraction ?? activeWave;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -355,7 +364,13 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
               final sheenX = (tiltX * 0.72).clamp(-0.9, 0.9);
               final sheenY = (tiltY * 0.72).clamp(-0.9, 0.9);
 
-              final borderCol = Color.lerp(T.white(.12), T.op(T.tealLight, .34), armedT)!;
+              final borderCol = Color.lerp(
+                T.white(.12),
+                isHardware
+                    ? const Color(0x66F5D061)
+                    : T.op(T.tealLight, .34),
+                armedT,
+              )!;
 
               Widget cardSurface = AspectRatio(
                 aspectRatio: 1.586,
@@ -407,7 +422,9 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
                                 radius: 1.05,
                                 colors: [
                                   activeWave
-                                      ? T.op(T.tealMint, .22)
+                                      ? (isHardware
+                                          ? const Color(0x2EF5D061)
+                                          : T.op(T.tealMint, .22))
                                       : const Color.fromRGBO(186, 230, 253, .14),
                                   Colors.transparent,
                                 ],
@@ -484,7 +501,11 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
                                 gradient: LinearGradient(
                                   colors: [
                                     Colors.transparent,
-                                    activeWave ? T.op(T.tealLight, .65) : T.white(.35),
+                                    activeWave
+                                        ? (isHardware
+                                            ? const Color(0x99FDE68A)
+                                            : T.op(T.tealLight, .65))
+                                        : T.white(.35),
                                     Colors.transparent,
                                   ],
                                 ),
@@ -583,7 +604,9 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
                                       compact: widget.compact,
                                       forgedPads: widget.forgedPads,
                                       litPads: widget.litPads,
+                                      hardwareInteraction: isHardware,
                                       chipError: widget.chipError,
+                                      scanPulseProgress: widget.scanPulseProgress,
                                     ),
                                     if (widget.armed && !widget.compact)
                                       Column(
@@ -649,6 +672,20 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
                             ),
                           ),
 
+                          // In-Card Scan Beam / Completion Sheen (locked inside card 3D transform)
+                          if (widget.scanBeamProgress != null || widget.scanSuccess)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: CustomPaint(
+                                  painter: _TapatScanOverlayPainter(
+                                    beamProgress: widget.scanBeamProgress ?? 0.0,
+                                    hardwareInteraction: isHardware,
+                                    scanSuccess: widget.scanSuccess,
+                                  ),
+                                ),
+                              ),
+                            ),
+
                           // Frozen Sky Frost Overlay
                           if (widget.frozen)
                             ClipRRect(
@@ -709,17 +746,77 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
   }
 }
 
+class _TapatScanOverlayPainter extends CustomPainter {
+  final double beamProgress;
+  final bool hardwareInteraction;
+  final bool scanSuccess;
+
+  _TapatScanOverlayPainter({
+    required this.beamProgress,
+    required this.hardwareInteraction,
+    required this.scanSuccess,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (scanSuccess) {
+      final accent = hardwareInteraction ? const Color(0xFFF5D061) : T.tealMint;
+      final sheen = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            accent.withValues(alpha: 0.22),
+            Colors.transparent,
+            T.tealMint.withValues(alpha: 0.14),
+          ],
+        ).createShader(Offset.zero & size);
+      canvas.drawRect(Offset.zero & size, sheen);
+      return;
+    }
+
+    final sweep = -0.35 + beamProgress * 1.7;
+    final beamAccent = hardwareInteraction ? const Color(0xFFFDE68A) : T.skyLight;
+    final beamCore = hardwareInteraction ? const Color(0xFFF5D061) : T.tealMint;
+    final beamPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment(sweep - 0.35, -0.8),
+        end: Alignment(sweep + 0.35, 0.8),
+        colors: [
+          Colors.transparent,
+          beamAccent.withValues(alpha: 0.08),
+          beamCore.withValues(alpha: 0.24),
+          Colors.white.withValues(alpha: 0.18),
+          beamAccent.withValues(alpha: 0.08),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.28, 0.46, 0.50, 0.62, 1.0],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, beamPaint);
+  }
+
+  @override
+  bool shouldRepaint(_TapatScanOverlayPainter old) =>
+      old.beamProgress != beamProgress ||
+      old.hardwareInteraction != hardwareInteraction ||
+      old.scanSuccess != scanSuccess;
+}
+
 class _SixPadEmvChip extends StatelessWidget {
   final bool compact;
   final int forgedPads;
   final int litPads;
+  final bool hardwareInteraction;
   final bool chipError;
+  final double? scanPulseProgress;
 
   const _SixPadEmvChip({
     required this.compact,
     required this.forgedPads,
     required this.litPads,
+    required this.hardwareInteraction,
     required this.chipError,
+    this.scanPulseProgress,
   });
 
   @override
@@ -728,7 +825,10 @@ class _SixPadEmvChip extends StatelessWidget {
     final h = compact ? 36.0 : 44.0;
     final outerR = compact ? 7.0 : 8.0;
     final cellW = (w - 8.0) / 3.0;
-    final cellH = (h - 6.0) / 2.0;
+    final cellH = (h - 8.0) / 2.0;
+    final pulse = scanPulseProgress != null
+        ? 0.5 + 0.5 * math.sin(scanPulseProgress! * math.pi * 2.0)
+        : 0.0;
 
     BorderRadius radiusFor(int idx) {
       final cr = Radius.circular(compact ? 5.0 : 6.0);
@@ -740,37 +840,70 @@ class _SixPadEmvChip extends StatelessWidget {
       );
     }
 
+    // Strict palette separation:
+    // - Error: rose-coral
+    // - Hardware / NFC interaction: pure GOLD (never blue)
+    // - Online / non-hardware interaction: pure OCEAN BLUE (never gold)
+    final Color trayBg;
+    final Color trayBorder;
+    final Color trayGlow;
+    if (chipError) {
+      trayBg = const Color(0xFF281016);
+      trayBorder = const Color(0x99FB7185);
+      trayGlow = const Color(0x55FB7185);
+    } else if (hardwareInteraction) {
+      trayBg = const Color(0xFF1A150B);
+      trayBorder = litPads > 0
+          ? Color.lerp(
+              const Color(0x99F5D061),
+              const Color(0xF0FEF3C7),
+              0.3 + 0.7 * pulse,
+            )!
+          : const Color(0x52F5D77A);
+      trayGlow = litPads > 0
+          ? Color.fromRGBO(245, 196, 66, 0.28 + 0.24 * pulse)
+          : T.blk(.35);
+    } else {
+      trayBg = const Color(0xFF0A1626);
+      trayBorder = litPads > 0
+          ? const Color(0x9938BDF8)
+          : const Color(0x4038BDF8);
+      trayGlow = litPads > 0
+          ? const Color(0x4D0EA5E9)
+          : T.blk(.35);
+    }
+
+    final litGradient = chipError
+        ? const [Color(0xFFFDA4AF), Color(0xFFFB7185)]
+        : hardwareInteraction
+            ? const [Color(0xFFFEF3C7), Color(0xFFF5D061), Color(0xFFD4A63A)]
+            : const [Color(0xFFBAE6FD), Color(0xFF38BDF8), Color(0xFF0284C7)];
+
+    final unlitGradient = chipError
+        ? const [Color(0xFF2D141A), Color(0xFF1D0B10)]
+        : hardwareInteraction
+            ? const [Color(0xFF241D0F), Color(0xFF151007)]
+            : const [Color(0xFF0F2138), Color(0xFF081322)];
+
     return Semantics(
       label:
-          'PIN progress: $litPads of 6 digits · Hardware chip: $forgedPads gold pads forged, $litPads active',
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
+          'PIN progress: $litPads of 6 digits · Hardware chip: $forgedPads ${hardwareInteraction ? "gold" : "blue"} pads forged, $litPads active',
+      child: Container(
         width: w,
         height: h,
         padding: const EdgeInsets.all(2),
         decoration: BoxDecoration(
-          color: const Color(0xFF1E1A10),
+          color: trayBg,
           borderRadius: BorderRadius.circular(outerR),
           border: Border.all(
-            color: chipError
-                ? const Color(0x99FB7185)
-                : litPads > 0
-                    ? T.op(T.tealMint, .55)
-                    : forgedPads > 0
-                        ? T.white(.22)
-                        : T.op(T.skyLight, .25),
-            width: litPads > 0 ? 0.9 : 0.6,
+            color: trayBorder,
+            width: 0.85,
           ),
           boxShadow: [
             BoxShadow(
-              color: chipError
-                  ? const Color(0x4DFB7185)
-                  : litPads > 0
-                      ? T.op(T.tealBright, .36)
-                      : T.blk(.35),
-              blurRadius: litPads > 0 || chipError ? 14 : 10,
-              offset: const Offset(0, 4),
+              color: trayGlow,
+              blurRadius: litPads > 0 || chipError ? (12 + 6 * pulse) : 10,
+              offset: const Offset(0, 3),
             ),
           ],
         ),
@@ -787,56 +920,20 @@ class _SixPadEmvChip extends StatelessWidget {
                       final isForged = idx < forgedPads;
                       final isLit = isForged && idx < litPads;
                       final br = radiusFor(idx);
-                      return AnimatedScale(
-                        scale: isLit ? 1.05 : 1.0,
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOutBack,
-                        child: ClipRRect(
-                          borderRadius: br,
-                          child: SizedBox(
-                            width: cellW,
-                            height: cellH,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                const DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [Color(0xFF0D1522), Color(0xFF070B12)],
-                                    ),
-                                  ),
-                                ),
-                                AnimatedOpacity(
-                                  duration: const Duration(milliseconds: 220),
-                                  opacity: isForged ? 1.0 : 0.0,
-                                  child: const DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: [Color(0xFFFDE68A), Color(0xFFD4A63A), Color(0xFFF5D77A)],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                AnimatedOpacity(
-                                  duration: const Duration(milliseconds: 180),
-                                  opacity: (chipError || isLit) ? 1.0 : 0.0,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: chipError
-                                            ? const [Color(0xFFFDA4AF), Color(0xFFFB7185)]
-                                            : const [Color(0xFF99F6E4), T.tealMint, T.tealBright],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
+                      return ClipRRect(
+                        borderRadius: br,
+                        child: SizedBox(
+                          width: cellW,
+                          height: cellH,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: (chipError || isLit)
+                                    ? litGradient
+                                    : unlitGradient,
+                              ),
                             ),
                           ),
                         ),

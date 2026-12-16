@@ -274,6 +274,7 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen> {
                             ? widget.userName.toUpperCase()
                             : null,
                         litPads: _pin.length,
+                        hardwareInteraction: false,
                         nfcActive: true,
                         chipError: _pinError.isNotEmpty,
                         badge: 'WAITING FOR TAP',

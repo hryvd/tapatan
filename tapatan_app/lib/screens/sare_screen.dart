@@ -1,7 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/user_provider.dart';
+import '../ui/shipbits_icons.dart';
+import '../ui/shipbits_ui.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import '../utils/lucide_icons.dart';
@@ -360,10 +364,14 @@ class _SarEScreenState extends ConsumerState<SarEScreen> {
                         kind: GlassKind.pill,
                         width: 44,
                         height: 44,
-                        child: const Icon(
-                          LucideIcons.shoppingBasket,
-                          color: T.teal,
-                          size: 20,
+                        child: Center(
+                          child: ShipbitsMonoIcon(
+                            name: MonoIconName.package,
+                            size: 20,
+                            active: _cartItemCount > 0,
+                            primaryColor: T.teal,
+                            accentColor: T.tealMint,
+                          ),
                         ),
                       ),
                       if (_cartItemCount > 0)
@@ -393,55 +401,58 @@ class _SarEScreenState extends ConsumerState<SarEScreen> {
                 ],
               ),
 
-              if (_menuOpen) ...[
-                const SizedBox(height: 10),
-                Glass(
-                  kind: GlassKind.strong,
-                  radius: 20,
-                  padding: const EdgeInsets.all(6),
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < _storeMeta.length; i++)
-                        InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () => setState(() {
-                            _selectedStore = i;
-                            _menuOpen = false;
-                          }),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: _selectedStore == i
-                                  ? T.op(T.tealPale, .65)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  _storeMeta[i].name,
-                                  style: T.text(
-                                    13,
-                                    w: _selectedStore == i ? T.w700 : T.w500,
-                                    color: _selectedStore == i
-                                        ? T.tealPressed
-                                        : T.ink,
+              ShipbitsSmoothAccordion(
+                expanded: _menuOpen,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Glass(
+                    kind: GlassKind.strong,
+                    radius: 20,
+                    padding: const EdgeInsets.all(6),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < _storeMeta.length; i++)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => setState(() {
+                              _selectedStore = i;
+                              _menuOpen = false;
+                            }),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: _selectedStore == i
+                                    ? T.op(T.tealPale, .65)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    _storeMeta[i].name,
+                                    style: T.text(
+                                      13,
+                                      w: _selectedStore == i ? T.w700 : T.w500,
+                                      color: _selectedStore == i
+                                          ? T.tealPressed
+                                          : T.ink,
+                                    ),
                                   ),
-                                ),
-                                Text(
-                                  _storeMeta[i].dist,
-                                  style: T.text(11, color: T.inkSubtle),
-                                ),
-                              ],
+                                  Text(
+                                    _storeMeta[i].dist,
+                                    style: T.text(11, color: T.inkSubtle),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ],
+              ),
               const SizedBox(height: 12),
 
               // Search Pill + Liquid Find Store Button
@@ -454,8 +465,13 @@ class _SarEScreenState extends ConsumerState<SarEScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       child: Row(
                         children: [
-                          const Icon(LucideIcons.search,
-                              size: 16, color: T.inkSubtle),
+                          ShipbitsMonoIcon(
+                            name: MonoIconName.search,
+                            size: 16,
+                            active: term.isNotEmpty,
+                            primaryColor: T.inkSubtle,
+                            accentColor: T.inkFaint,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: TextField(
@@ -494,8 +510,13 @@ class _SarEScreenState extends ConsumerState<SarEScreen> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(LucideIcons.mapPin,
-                              size: 16, color: Colors.white),
+                          ShipbitsMonoIcon(
+                            name: MonoIconName.compass,
+                            size: 16,
+                            active: _finderOpen,
+                            primaryColor: Colors.white,
+                            accentColor: T.tealMint,
+                          ),
                           const SizedBox(width: 6),
                           Text('Find store',
                               style: T.text(13,
@@ -623,41 +644,13 @@ class _SarEScreenState extends ConsumerState<SarEScreen> {
               ],
               const SizedBox(height: 12),
 
-              // Category Pills
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                child: Row(
-                  children: kSarECategories.map((cat) {
-                    final sel = _selectedCategory == cat;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: PressScale(
-                        onTap: () => setState(() => _selectedCategory = cat),
-                        child: Container(
-                          height: 32,
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: sel ? T.ink : Colors.white,
-                            borderRadius: BorderRadius.circular(99),
-                            border: Border.all(
-                              color: sel ? T.ink : T.surfaceBorder,
-                            ),
-                          ),
-                          child: Text(
-                            cat,
-                            style: T.text(
-                              12,
-                              w: T.w600,
-                              color: sel ? Colors.white : T.inkMuted,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
+              // Category Tabs (Shipbits GooTabs)
+              ShipbitsGooTabs(
+                labels: kSarECategories,
+                selectedIndex:
+                    math.max(0, kSarECategories.indexOf(_selectedCategory)),
+                onChanged: (i) =>
+                    setState(() => _selectedCategory = kSarECategories[i]),
               ),
               const SizedBox(height: 14),
 

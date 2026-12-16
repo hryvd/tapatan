@@ -56,6 +56,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
   bool _isLoading = false;
   bool _nfcTapping = false;
+  bool _nfcUserInitiated = false;
   bool _nfcCompleted = false;
   bool _isNavigating = false;
   bool _pinShake = false;
@@ -204,6 +205,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         _view = AuthView.quickUnlock;
         _cardStep = 'idle';
         _nfcTapping = false;
+        _nfcUserInitiated = false;
         _retrySecondsLeft = 0;
         _nfcErrorNote = null;
         _pinShake = false;
@@ -281,6 +283,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       NfcService.stopSession();
       setState(() {
         _nfcTapping = false;
+        _nfcUserInitiated = false;
         _retrySecondsLeft = 0;
       });
     }
@@ -394,9 +397,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
   void _onQuickOrLoginPinChanged(String val) {
     final clean = val.replaceAll(RegExp(r'\D'), '');
     final clamped = clean.length > 6 ? clean.substring(0, 6) : clean;
-    if (_pinController.text != clamped) {
-      _pinController.text = clamped;
-      _pinController.selection = TextSelection.collapsed(offset: clamped.length);
+    _pinController.text = clamped;
+    _pinController.selection = TextSelection.collapsed(offset: clamped.length);
+    if (clamped.isNotEmpty) {
+      _nfcUserInitiated = false;
     }
     setState(() {});
     if (clamped.length == 6 && !_isLoading && !_isNavigating) {
@@ -412,6 +416,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     _retryTimer?.cancel();
     setState(() {
       _nfcTapping = true;
+      _nfcUserInitiated = userInitiated;
       _retrySecondsLeft = 0;
       _nfcErrorNote = null;
     });
@@ -962,6 +967,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   holder: _rememberedAccount?.name.toUpperCase(),
                   forgedPads: 6,
                   litPads: 6,
+                  hardwareInteraction: _landingPage == 1,
                   gyro: _landingPage == 0,
                   floating: _landingPage == 0,
                   nfcActive: _landingPage == 1,
@@ -1325,7 +1331,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                     handle: whoHandle,
                     holder: whoName.toUpperCase(),
                     forgedPads: 6,
-                    litPads: pinLen,
+                    litPads: (_nfcUserInitiated || _nfcCompleted) ? 6 : pinLen,
+                    hardwareInteraction: _nfcUserInitiated || _nfcCompleted,
                     chipError: _pinShake,
                     nfcActive: _nfcTapping,
                     armed: _nfcTapping,
@@ -1505,7 +1512,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           handle: acc?.displayHandle ?? '@tapat',
           holder: acc?.name.toUpperCase(),
           forgedPads: 6,
-          litPads: pinLen,
+          litPads: (_nfcUserInitiated || _nfcCompleted) ? 6 : pinLen,
+          hardwareInteraction: _nfcUserInitiated || _nfcCompleted,
           chipError: _pinShake,
           nfcActive: _nfcTapping,
           armed: _nfcTapping,
@@ -1892,10 +1900,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                     holder: _nameController.text.trim().isNotEmpty
                         ? _nameController.text.trim().toUpperCase()
                         : 'NEW CARDHOLDER',
-                    forgedPads: _signupStep == 1 ? 2 : 6,
-                    litPads: _signupStep == 3
-                        ? activePin.length
-                        : (_signupStep == 4 ? 6 : 2),
+                    forgedPads: 6,
+                    litPads: _signupStep == 3 ? activePin.length : 6,
+                    hardwareInteraction: _signupStep == 4,
                     chipError: _pinShake,
                     armed: _signupStep == 4,
                     badge: _signupStep == 4 ? 'FORGE READY' : null,

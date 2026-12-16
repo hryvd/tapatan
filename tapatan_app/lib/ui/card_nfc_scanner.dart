@@ -128,7 +128,7 @@ class _CardNfcScanStageState extends State<CardNfcScanStage>
     final isVerifying = widget.state == CardScanState.verifying;
     final isScanning = widget.state == CardScanState.scanning;
     final activeField = isScanning || isVerifying;
-    final radius = widget.compact ? 20.0 : 26.0;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
 
     final effectiveBadge = widget.badge ??
         switch (widget.state) {
@@ -169,14 +169,14 @@ class _CardNfcScanStageState extends State<CardNfcScanStage>
                   _liftCtrl,
                   _shakeCtrl,
                 ]),
-                builder: (_, child) {
-                  final shakeDx = _shakeCtrl.isAnimating
+                builder: (_, _) {
+                  final shakeDx = !reduceMotion && _shakeCtrl.isAnimating
                       ? math.sin(_shakeCtrl.value * math.pi * 5.0) *
                           6.0 *
                           (1.0 - _shakeCtrl.value)
                       : 0.0;
                   final liftT = _curveSmooth.transform(_liftCtrl.value);
-                  final floatDy = activeField
+                  final floatDy = !reduceMotion && activeField
                       ? math.sin(_pulseCtrl.value * math.pi * 2.0) * 3.0
                       : 0.0;
 
@@ -190,7 +190,7 @@ class _CardNfcScanStageState extends State<CardNfcScanStage>
                           child: CustomPaint(
                             painter: _CardRfFieldPainter(
                               state: widget.state,
-                              progress: _pulseCtrl.value,
+                              progress: reduceMotion ? 0.0 : _pulseCtrl.value,
                               liftT: liftT,
                               cardSize: Size(cardW, cardH),
                             ),
@@ -198,51 +198,40 @@ class _CardNfcScanStageState extends State<CardNfcScanStage>
                         ),
                       ),
 
-                      // 3D Obsidian Card + internal diagonal scan shimmer sweep
+                      // 3D Obsidian Card with scan beam + gold EMV pins strictly locked to the card transform
                       Transform.translate(
                         offset: Offset(shakeDx, floatDy - 4.0 * liftT),
                         child: SizedBox(
                           width: cardW,
                           height: cardH,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              child!,
-                              if (activeField || isSuccess)
-                                IgnorePointer(
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(radius),
-                                    child: CustomPaint(
-                                      painter: _CardScanBeamPainter(
-                                        state: widget.state,
-                                        beamProgress: _beamCtrl.value,
-                                        pulseProgress: _pulseCtrl.value,
-                                        compact: widget.compact,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
+                          child: TapatCard3D(
+                            handle: widget.handle,
+                            holder: widget.holder,
+                            cardNumber: widget.cardNumber,
+                            compact: widget.compact,
+                            forgedPads: 6,
+                            litPads: isRetry ? 0 : widget.litPads,
+                            hardwareInteraction: true,
+                            chipError: isRetry,
+                            nfcActive: activeField || isSuccess,
+                            armed: isVerifying || isSuccess,
+                            scanBeamProgress: (!reduceMotion && activeField)
+                                ? _beamCtrl.value
+                                : null,
+                            scanPulseProgress: (!reduceMotion && (activeField || isSuccess))
+                                ? _pulseCtrl.value
+                                : null,
+                            scanSuccess: isSuccess,
+                            badge: effectiveBadge,
+                            interactive: false,
+                            cameraPose: pose,
+                            onTap: widget.onTapCard,
                           ),
                         ),
                       ),
                     ],
                   );
                 },
-                child: TapatCard3D(
-                  handle: widget.handle,
-                  holder: widget.holder,
-                  cardNumber: widget.cardNumber,
-                  compact: widget.compact,
-                  litPads: isRetry ? 0 : widget.litPads,
-                  chipError: isRetry,
-                  nfcActive: activeField || isSuccess,
-                  armed: isVerifying || isSuccess,
-                  badge: effectiveBadge,
-                  interactive: false,
-                  cameraPose: pose,
-                  onTap: widget.onTapCard,
-                ),
               ),
             ),
             if (widget.statusLabel != null && widget.statusLabel!.trim().isNotEmpty) ...[
@@ -408,85 +397,4 @@ class _CardRfFieldPainter extends CustomPainter {
       old.progress != progress ||
       old.liftT != liftT ||
       old.cardSize != cardSize;
-}
-
-class _CardScanBeamPainter extends CustomPainter {
-  final CardScanState state;
-  final double beamProgress;
-  final double pulseProgress;
-  final bool compact;
-
-  _CardScanBeamPainter({
-    required this.state,
-    required this.beamProgress,
-    required this.pulseProgress,
-    required this.compact,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (state == CardScanState.success) {
-      // Soft top-edge emerald/teal completion sheen
-      final sheen = Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            T.op(T.tealMint, 0.22),
-            Colors.transparent,
-            T.op(T.skyLight, 0.14),
-          ],
-        ).createShader(Offset.zero & size);
-      canvas.drawRect(Offset.zero & size, sheen);
-      return;
-    }
-
-    // Sweeping luminous beam gliding diagonally across card surface
-    final sweep = -0.35 + beamProgress * 1.7;
-    final beamColor = state == CardScanState.verifying ? T.tealMint : T.skyLight;
-    final beamPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment(sweep - 0.35, -0.8),
-        end: Alignment(sweep + 0.35, 0.8),
-        colors: [
-          Colors.transparent,
-          beamColor.withValues(alpha: 0.08),
-          T.tealMint.withValues(alpha: state == CardScanState.verifying ? 0.34 : 0.24),
-          Colors.white.withValues(alpha: 0.22),
-          beamColor.withValues(alpha: 0.08),
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.28, 0.46, 0.50, 0.62, 1.0],
-      ).createShader(Offset.zero & size);
-    canvas.drawRect(Offset.zero & size, beamPaint);
-
-    // Subtle chip beacon ring centered near the EMV chip
-    final pad = compact ? 16.0 : 20.0;
-    final chipW = compact ? 50.0 : 62.0;
-    final chipH = compact ? 36.0 : 44.0;
-    final chipCenter = Offset(pad + chipW * 0.5, size.height * 0.52);
-    final pulse = 0.5 + 0.5 * math.sin(pulseProgress * math.pi * 2.0);
-    final chipGlow = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4
-      ..color = T.tealMint.withValues(alpha: 0.18 + 0.22 * pulse);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromCenter(
-          center: chipCenter,
-          width: chipW + 8.0 + 4.0 * pulse,
-          height: chipH + 8.0 + 4.0 * pulse,
-        ),
-        const Radius.circular(10),
-      ),
-      chipGlow,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_CardScanBeamPainter old) =>
-      old.state != state ||
-      old.beamProgress != beamProgress ||
-      old.pulseProgress != pulseProgress ||
-      old.compact != compact;
 }

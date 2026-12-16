@@ -12,6 +12,9 @@ import '../providers/user_provider.dart';
 import '../services/nfc_service.dart';
 import '../ui/card_face.dart' as ui_card;
 import '../ui/chip_wallet_sheet.dart';
+import '../ui/shipbits_icons.dart';
+import '../ui/shipbits_ui.dart';
+import '../ui/shipbits_wallet.dart';
 import '../ui/tapat_card_3d.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
@@ -95,7 +98,6 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
   bool _syncing = false;
   String _syncStatus = '';
   final ValueNotifier<int> _tokenTick = ValueNotifier<int>(0);
-  int _pulseCount = 0;
   int _swipeDir = 0;
   int _revealSecs = 0;
   Timer? _revealTimer;
@@ -104,7 +106,6 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
   int _lastCardCount = -1;
 
   Timer? _tokenTimer;
-  late final AnimationController _pulseCtrl;
   late final AnimationController _xrayTraceCtrl;
   late final AnimationController _xraySpreadCtrl;
   late final AnimationController _releaseCtrl;
@@ -112,10 +113,6 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
   @override
   void initState() {
     super.initState();
-    _pulseCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    );
     _xrayTraceCtrl = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 2),
@@ -139,7 +136,6 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
     _tokenTimer?.cancel();
     _revealTimer?.cancel();
     _tokenTick.dispose();
-    _pulseCtrl.dispose();
     _xrayTraceCtrl.dispose();
     _xraySpreadCtrl.dispose();
     _releaseCtrl.dispose();
@@ -365,9 +361,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
     setState(() {
       _syncing = true;
       _syncStatus = 'Hold your smart card steady against the phone…';
-      _pulseCount++;
     });
-    _pulseCtrl.forward(from: 0);
 
     final targetCardId =
         user.cardId.isNotEmpty ? user.cardId : NfcService.generateCardId();
@@ -547,10 +541,12 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
-                              LucideIcons.layers,
+                            ShipbitsMonoIcon(
+                              name: MonoIconName.layers,
                               size: 14,
-                              color: _spreadAll ? T.tealPressed : T.ink,
+                              active: _spreadAll,
+                              primaryColor: _spreadAll ? T.tealPressed : T.ink,
+                              accentColor: _spreadAll ? T.tealMint : T.inkSubtle,
                             ),
                             const SizedBox(width: 5),
                             Text(
@@ -618,7 +614,8 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                                   holder: holder,
                                   cardNumber: cards[i].ui.num,
                                   forgedPads: 6,
-                                  litPads: user.cardArmed ? 6 : 3,
+                                  litPads: 6,
+                                  hardwareInteraction: user.cardArmed,
                                   nfcActive: user.cardArmed,
                                   armed: user.cardArmed,
                                   frozen: _frozen[cards[i].ui.id] == true,
@@ -652,148 +649,145 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                   ),
                 ),
             ] else ...[
-              // ── Interactive 3D Card Stage (No dim overlay behind card) ───
-              SizedBox(
-                height: 248,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  alignment: Alignment.center,
-                  children: [
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 340),
-                      switchInCurve: const Cubic(0.22, 1.0, 0.36, 1.0),
-                      switchOutCurve: Curves.easeInCubic,
-                      child: (_xray && current.ui.physical)
-                          ? GestureDetector(
-                              key: ValueKey('xray-${current.ui.id}'),
-                              onDoubleTap: () {
-                                _setXray(false);
-                                setState(() => _xray = false);
-                              },
-                              child: Center(
-                                child: SizedBox(
-                                  width: 264,
-                                  child: _XRayExplodedCard(
-                                    spreadAnim: _xraySpreadCtrl,
-                                    traceAnim: _xrayTraceCtrl,
-                                    pinRetriesLeft: user.pinRetriesLeft,
-                                    armed: user.cardArmed,
-                                  ),
-                                ),
-                              ),
-                            )
-                          : ui_card.Card3D(
-                              key: ValueKey('stage-${current.ui.id}-$safeIdx'),
-                              flipped: _flip,
-                              gyro: true,
-                              stageHeight: 244,
-                              cardTop: 22,
-                              enterFrom: _swipeDir == 0
-                                  ? const Offset(0, 18)
-                                  : Offset(_swipeDir * 24.0, -28.0),
-                              onFlip: () {
-                                _setXray(false);
-                                setState(() {
-                                  _xray = false;
-                                  _flip = !_flip;
-                                });
-                              },
-                              onSwipe: (dir) => _stepCard(dir, cards.length),
-                              onSwipeHorizontal: (dir) =>
-                                  _stepCard(dir, cards.length),
-                              front: (tx, ty) => current.ui.physical
-                                  ? TapatCard3D(
-                                      handle: user.displayHandle,
-                                      holder: holder,
-                                      cardNumber: current.ui.num,
-                                      forgedPads: 6,
-                                      litPads: user.cardArmed ? 6 : 3,
-                                      nfcActive: _syncing || user.cardArmed,
-                                      armed: user.cardArmed,
-                                      frozen: isFrozen,
-                                      interactive: false,
-                                      externalTilt: Offset(tx, ty),
-                                    )
-                                  : ui_card.CardFace(
-                                      card: current.ui,
-                                      holder: holder,
-                                      tiltX: tx,
-                                      tiltY: ty,
-                                      frozen: isFrozen,
-                                    ),
-                              back: _CardBackFace(
-                                resolved: current,
-                                uid: uidText,
-                                tokenTick: _tokenTick,
-                                onCopyUid: () {
-                                  Clipboard.setData(
-                                      ClipboardData(text: uidText));
-                                  showToast(context, 'Card ID copied');
-                                },
-                              ),
-                            ),
-                    ),
-
-                    if (_pulseCount > 0)
-                      AnimatedBuilder(
-                        animation: _pulseCtrl,
-                        builder: (_, _) {
-                          if (!_pulseCtrl.isAnimating &&
-                              _pulseCtrl.value == 1.0) {
-                            return const SizedBox.shrink();
-                          }
-                          final v = Curves.easeOut.transform(_pulseCtrl.value);
-                          return IgnorePointer(
-                            child: Transform.scale(
-                              scale: 0.55 + v * 0.85,
-                              child: Container(
-                                width: 192,
-                                height: 192,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: T.teal.withValues(alpha: (1 - v) * 0.18),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                  ],
-                ),
-              ),
-
-              // ── Dot Pagination ─────────────────────────────────────────
-              if (cards.length > 1) ...[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    for (var i = 0; i < cards.length; i++)
+              // ── Interactive Shipbits Wallet Stage (or Flipped / X-Ray view) ─
+              if (_xray && current.ui.physical)
+                SizedBox(
+                  height: 256,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
                       GestureDetector(
-                        onTap: () {
+                        key: ValueKey('xray-${current.ui.id}'),
+                        onDoubleTap: () {
                           _setXray(false);
-                          _revealTimer?.cancel();
-                          setState(() {
-                            _swipeDir = i >= safeIdx ? 1 : -1;
-                            _idx = i;
-                            _flip = false;
-                            _xray = false;
-                            _revealSecs = 0;
-                          });
+                          setState(() => _xray = false);
                         },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 220),
-                          margin: const EdgeInsets.symmetric(horizontal: 3),
-                          height: 6,
-                          width: i == safeIdx ? 20 : 6,
-                          decoration: BoxDecoration(
-                            color: i == safeIdx ? T.teal : T.slate300,
-                            borderRadius: BorderRadius.circular(99),
+                        child: Center(
+                          child: SizedBox(
+                            width: 264,
+                            child: _XRayExplodedCard(
+                              spreadAnim: _xraySpreadCtrl,
+                              traceAnim: _xrayTraceCtrl,
+                              pinRetriesLeft: user.pinRetriesLeft,
+                              armed: user.cardArmed,
+                            ),
                           ),
                         ),
                       ),
+                    ],
+                  ),
+                )
+              else if (_flip)
+                SizedBox(
+                  height: 248,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      ui_card.Card3D(
+                        key: ValueKey('stage-${current.ui.id}-$safeIdx'),
+                        flipped: _flip,
+                        gyro: true,
+                        stageHeight: 244,
+                        cardTop: 22,
+                        enterFrom: _swipeDir == 0
+                            ? const Offset(0, 18)
+                            : Offset(_swipeDir * 24.0, -28.0),
+                        onFlip: () {
+                          _setXray(false);
+                          setState(() {
+                            _xray = false;
+                            _flip = !_flip;
+                          });
+                        },
+                        onSwipe: (dir) => _stepCard(dir, cards.length),
+                        onSwipeHorizontal: (dir) =>
+                            _stepCard(dir, cards.length),
+                        front: (tx, ty) => current.ui.physical
+                            ? TapatCard3D(
+                                handle: user.displayHandle,
+                                holder: holder,
+                                cardNumber: current.ui.num,
+                                forgedPads: 6,
+                                litPads: 6,
+                                hardwareInteraction: _syncing || user.cardArmed,
+                                nfcActive: _syncing || user.cardArmed,
+                                armed: user.cardArmed,
+                                frozen: isFrozen,
+                                interactive: false,
+                                externalTilt: Offset(tx, ty),
+                              )
+                            : ui_card.CardFace(
+                                card: current.ui,
+                                holder: holder,
+                                tiltX: tx,
+                                tiltY: ty,
+                                frozen: isFrozen,
+                              ),
+                        back: _CardBackFace(
+                          resolved: current,
+                          uid: uidText,
+                          tokenTick: _tokenTick,
+                          onCopyUid: () {
+                            Clipboard.setData(ClipboardData(text: uidText));
+                            showToast(context, 'Card ID copied');
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else ...[
+                ShipbitsWallet(
+                  selectedIndex: safeIdx,
+                  onSelectCard: (nextIdx) {
+                    _setXray(false);
+                    _revealTimer?.cancel();
+                    setState(() {
+                      _swipeDir = nextIdx >= safeIdx ? 1 : -1;
+                      _idx = nextIdx;
+                      _flip = false;
+                      _xray = false;
+                      _revealSecs = 0;
+                    });
+                  },
+                  onDoubleTapSelected: () {
+                    _setXray(false);
+                    setState(() {
+                      _xray = false;
+                      _flip = true;
+                    });
+                  },
+                  cards: [
+                    for (final c in cards)
+                      ShipbitsWalletItem(
+                        id: c.ui.id,
+                        label: c.ui.name,
+                        last4: c.ui.num.length >= 4
+                            ? c.ui.num.substring(c.ui.num.length - 4)
+                            : c.ui.num,
+                        builder: (_) => c.ui.physical
+                            ? TapatCard3D(
+                                handle: user.displayHandle,
+                                holder: holder,
+                                cardNumber: c.ui.num,
+                                forgedPads: 6,
+                                litPads: 6,
+                                hardwareInteraction: _syncing || user.cardArmed,
+                                nfcActive: _syncing || user.cardArmed,
+                                armed: user.cardArmed,
+                                frozen: _frozen[c.ui.id] == true,
+                                interactive: false,
+                              )
+                            : ui_card.CardFace(
+                                card: c.ui,
+                                holder: holder,
+                                frozen: _frozen[c.ui.id] == true,
+                              ),
+                      ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
               ],
 
               // ── All Cards Released From Wallet (Vivid Fanned Cascade) ───
@@ -964,6 +958,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                   ),
                   _DockAction(
                     icon: LucideIcons.layers,
+                    monoIcon: MonoIconName.layers,
                     label: 'X-Ray',
                     active: _xray,
                     onTap: () {
@@ -985,6 +980,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                   ),
                   _DockAction(
                     icon: LucideIcons.zap,
+                    monoIcon: MonoIconName.touch,
                     label: _syncing ? 'Tap…' : 'Sync',
                     active: _syncing,
                     onTap: _syncJcopCard,
@@ -1059,8 +1055,9 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                         ),
                       ),
                     ),
-                    if (_drawerOpen)
-                      Padding(
+                    ShipbitsSmoothAccordion(
+                      expanded: _drawerOpen,
+                      child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                         child: Column(
                           children: [
@@ -1226,6 +1223,7 @@ class _VirtualCardsScreenState extends ConsumerState<VirtualCardsScreen>
                           ],
                         ),
                       ),
+                    ),
                   ],
                 ),
               )
@@ -1406,11 +1404,13 @@ class _RoundDockBtn extends StatelessWidget {
 
 class _DockAction extends StatelessWidget {
   final IconData icon;
+  final MonoIconName? monoIcon;
   final String label;
   final bool active;
   final VoidCallback onTap;
   const _DockAction({
     required this.icon,
+    this.monoIcon,
     required this.label,
     required this.active,
     required this.onTap,
@@ -1432,11 +1432,20 @@ class _DockAction extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                icon,
-                size: 18,
-                color: active ? T.tealPressed : T.inkSub,
-              ),
+              if (monoIcon != null)
+                ShipbitsMonoIcon(
+                  name: monoIcon!,
+                  size: 18,
+                  active: active,
+                  primaryColor: active ? T.tealPressed : T.inkSub,
+                  accentColor: active ? T.tealMint : T.inkSubtle,
+                )
+              else
+                Icon(
+                  icon,
+                  size: 18,
+                  color: active ? T.tealPressed : T.inkSub,
+                ),
               const SizedBox(height: 4),
               Text(
                 label,
@@ -1557,7 +1566,13 @@ class _HoldFreezeDockActionState extends State<_HoldFreezeDockAction>
                 Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(LucideIcons.snowflake, size: 18, color: fg),
+                    ShipbitsMonoIcon(
+                      name: MonoIconName.lock,
+                      size: 18,
+                      active: widget.frozen,
+                      primaryColor: fg,
+                      accentColor: widget.frozen ? T.tealMint : T.inkSubtle,
+                    ),
                     const SizedBox(height: 4),
                     Text(
                       widget.frozen ? 'Hold · Unfreeze' : 'Hold · Freeze',
