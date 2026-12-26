@@ -32,6 +32,11 @@ class AuthScreen extends ConsumerStatefulWidget {
     this.showSplash = true,
   });
 
+  @visibleForTesting
+  static void resetSplashShownForTest() {
+    _AuthScreenState._splashShownThisLaunch = false;
+  }
+
   @override
   ConsumerState<AuthScreen> createState() => _AuthScreenState();
 }
@@ -58,6 +63,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
   bool _isLoading = false;
   bool _nfcTapping = false;
+  bool _nfcSessionActive = false;
   bool _nfcUserInitiated = false;
   bool _nfcCompleted = false;
   bool _isNavigating = false;
@@ -198,6 +204,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
             ? active!.email
             : (saved.isNotEmpty ? saved.first.email : ''));
     final shouldUnlock = saved.isNotEmpty || email.isNotEmpty;
+    final autoStartNfc = !_nfcCompleted && !_isNavigating;
     setState(() {
       _accountConfig = cfg;
       _savedAccounts = saved;
@@ -208,7 +215,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         _authNavDir = _viewOrder(AuthView.quickUnlock) >= _viewOrder(_view) ? 1 : -1;
         _view = AuthView.quickUnlock;
         _cardStep = 'idle';
-        _nfcTapping = false;
+        _nfcTapping = autoStartNfc;
         _nfcUserInitiated = false;
         _retrySecondsLeft = 0;
         _nfcErrorNote = null;
@@ -216,20 +223,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         _pinController.clear();
       }
     });
-    if (shouldUnlock &&
-        !_showingSplash &&
-        !_nfcCompleted &&
-        !_isNavigating) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted &&
-            !_showingSplash &&
-            _view == AuthView.quickUnlock &&
-            !_nfcTapping &&
-            !_nfcCompleted &&
-            !_isNavigating) {
-          _handleNFCTapLogin(userInitiated: false);
-        }
-      });
+    if (shouldUnlock && autoStartNfc && (!Platform.isIOS || !_showingSplash)) {
+      unawaited(
+        _handleNFCTapLogin(userInitiated: false, alreadyMarkedTapping: true),
+      );
     }
   }
 
@@ -242,9 +239,21 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       };
 
   void _switchView(AuthView view, {int? resetSignupStep}) {
-    _nfcSessionGen++;
-    _retryTimer?.cancel();
-    NfcService.stopSession();
+    final nextIsNfcView =
+        view == AuthView.quickUnlock || view == AuthView.login;
+    final keepExistingNfc = _isNfcSignInView &&
+        nextIsNfcView &&
+        _nfcTapping &&
+        !_nfcCompleted &&
+        !_isNavigating;
+    if (!keepExistingNfc) {
+      _nfcSessionGen++;
+      _nfcSessionActive = false;
+      _retryTimer?.cancel();
+      NfcService.stopSession();
+    }
+    final autoStartNfc =
+        nextIsNfcView && !keepExistingNfc && !_nfcCompleted && !_isNavigating;
     setState(() {
       _authNavDir = _viewOrder(view) >= _viewOrder(_view) ? 1 : -1;
       _view = view;
@@ -254,35 +263,29 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         _pinConfirmPhase = false;
       }
       _cardStep = 'idle';
-      _nfcTapping = false;
-      _retrySecondsLeft = 0;
-      _nfcErrorNote = null;
+      _nfcTapping = keepExistingNfc || autoStartNfc;
+      if (!keepExistingNfc) {
+        _nfcUserInitiated = false;
+        _retrySecondsLeft = 0;
+        _nfcErrorNote = null;
+      }
       _pinShake = false;
       if (view == AuthView.quickUnlock || view == AuthView.login) {
         _pinController.clear();
       }
     });
 
-    if (!_showingSplash &&
-        (view == AuthView.quickUnlock || view == AuthView.login) &&
-        !_nfcCompleted &&
-        !_isNavigating) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted &&
-            !_showingSplash &&
-            _view == view &&
-            !_nfcTapping &&
-            !_nfcCompleted &&
-            !_isNavigating) {
-          _handleNFCTapLogin(userInitiated: false);
-        }
-      });
+    if (autoStartNfc && (!Platform.isIOS || !_showingSplash)) {
+      unawaited(
+        _handleNFCTapLogin(userInitiated: false, alreadyMarkedTapping: true),
+      );
     }
   }
 
   void _pauseBackgroundNfcForManualTyping() {
-    if (_nfcTapping || _retrySecondsLeft > 0) {
+    if (_nfcTapping || _nfcSessionActive || _retrySecondsLeft > 0) {
       _nfcSessionGen++;
+      _nfcSessionActive = false;
       _retryTimer?.cancel();
       NfcService.stopSession();
       setState(() {
@@ -337,15 +340,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     if (!mounted) return;
     _splashReveal.value = 1.0;
     setState(() => _showingSplash = false);
-    if ((_view == AuthView.quickUnlock || _view == AuthView.login) &&
-        !_nfcTapping &&
+    if (_isNfcSignInView &&
+        !_nfcSessionActive &&
         !_nfcCompleted &&
-        !_isNavigating) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_nfcTapping && !_nfcCompleted && !_isNavigating) {
-          _handleNFCTapLogin(userInitiated: false);
-        }
-      });
+        !_isNavigating &&
+        _nfcErrorNote == null &&
+        _retrySecondsLeft == 0) {
+      unawaited(
+        _handleNFCTapLogin(
+          userInitiated: false,
+          alreadyMarkedTapping: _nfcTapping,
+        ),
+      );
     }
   }
 
@@ -365,6 +371,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       return;
     }
 
+    _nfcSessionGen++;
+    _nfcSessionActive = false;
     _retryTimer?.cancel();
     await NfcService.stopSession();
     setState(() {
@@ -414,16 +422,31 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
   // ── NFC Tap Login ─────────────────────────────────────────────────────────
 
-  Future<void> _handleNFCTapLogin({bool userInitiated = true}) async {
-    if (_nfcTapping || _nfcCompleted || _isNavigating) return;
+  Future<void> _handleNFCTapLogin({
+    bool userInitiated = true,
+    bool alreadyMarkedTapping = false,
+  }) async {
+    if ((!alreadyMarkedTapping && _nfcTapping) ||
+        _nfcSessionActive ||
+        _nfcCompleted ||
+        _isNavigating) {
+      return;
+    }
     final sessionGen = ++_nfcSessionGen;
+    _nfcSessionActive = true;
     _retryTimer?.cancel();
-    setState(() {
-      _nfcTapping = true;
-      _nfcUserInitiated = userInitiated;
-      _retrySecondsLeft = 0;
-      _nfcErrorNote = null;
-    });
+    if (!alreadyMarkedTapping ||
+        !_nfcTapping ||
+        _nfcUserInitiated != userInitiated ||
+        _retrySecondsLeft != 0 ||
+        _nfcErrorNote != null) {
+      setState(() {
+        _nfcTapping = true;
+        _nfcUserInitiated = userInitiated;
+        _retrySecondsLeft = 0;
+        _nfcErrorNote = null;
+      });
+    }
 
     try {
       final res = await NfcService.readCardIdentity();
@@ -578,6 +601,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           _handleNFCTapLogin(userInitiated: false);
         }
       });
+    } finally {
+      if (sessionGen == _nfcSessionGen) {
+        _nfcSessionActive = false;
+      }
     }
   }
 
@@ -1019,7 +1046,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                           color: T.skyPale,
                           borderRadius: BorderRadius.circular(13),
                         ),
-                        child: const Icon(LucideIcons.shield, color: T.skyDeep, size: 20),
+                        child: Icon(LucideIcons.shield, color: T.skyDeep, size: 20),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -1034,7 +1061,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                           ],
                         ),
                       ),
-                      const Badge2('99.1%', color: T.teal, textColor: T.tealDark),
+                      Badge2('99.1%', color: T.teal, textColor: T.tealDark),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -1047,7 +1074,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Icon(LucideIcons.nfc, size: 18, color: T.tealDark),
+                              Icon(LucideIcons.nfc, size: 18, color: T.tealDark),
                               const SizedBox(height: 8),
                               Text('Layer 1 · Chip', style: T.text(12.5, w: T.w700)),
                               const SizedBox(height: 2),
@@ -1067,7 +1094,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Icon(LucideIcons.sparkles, size: 18, color: T.skyDeep),
+                              Icon(LucideIcons.sparkles, size: 18, color: T.skyDeep),
                               const SizedBox(height: 8),
                               Text('Layer 2 · AI Score', style: T.text(12.5, w: T.w700)),
                               const SizedBox(height: 2),
@@ -1345,7 +1372,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   ),
                   const SizedBox(height: 10),
                   TapatCard3D(
-                    heroTag: _showingSplash ? null : kHeroCardTag,
+                    heroTag: kHeroCardTag,
                     compact: true,
                     handle: whoHandle,
                     holder: whoName.toUpperCase(),
@@ -1443,7 +1470,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                               style: T.text(12.5, w: T.w600, color: T.ink),
                             ),
                           ),
-                          const Icon(LucideIcons.chevronRight,
+                          Icon(LucideIcons.chevronRight,
                               size: 16, color: T.inkSubtle),
                         ],
                       ),
@@ -1513,7 +1540,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           ),
         ),
         const SizedBox(height: 14),
-        const Align(
+        Align(
           alignment: Alignment.centerLeft,
           child: Badge2('HARDWARE SIGN IN', color: T.teal, textColor: T.tealDark),
         ),
@@ -1526,7 +1553,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
         ),
         const SizedBox(height: 16),
         TapatCard3D(
-          heroTag: _showingSplash ? null : kHeroCardTag,
+          heroTag: kHeroCardTag,
           compact: true,
           handle: acc?.displayHandle ?? '@tapat',
           holder: acc?.name.toUpperCase(),
@@ -1575,7 +1602,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                     ],
                   ),
                 ),
-                const Icon(LucideIcons.chevronRight,
+                Icon(LucideIcons.chevronRight,
                     size: 16, color: T.inkSubtle),
               ],
             ),
@@ -1819,7 +1846,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                     const SizedBox(width: 8),
                     GestureDetector(
                       onTap: () => setState(() => _xrayLayerInspect = false),
-                      child: const Badge2('3-Layer Die',
+                      child: Badge2('3-Layer Die',
                           color: T.sky, textColor: T.skyText),
                     ),
                   ],
@@ -2318,7 +2345,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                               color: T.tealPale,
                               borderRadius: BorderRadius.circular(14),
                             ),
-                            child: const Icon(LucideIcons.check,
+                            child: Icon(LucideIcons.check,
                                 color: T.tealDark, size: 22),
                           ),
                         ),
@@ -2461,7 +2488,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                     ],
                   ),
                 ),
-                const Icon(LucideIcons.chevronRight,
+                Icon(LucideIcons.chevronRight,
                     size: 16, color: T.inkSubtle),
               ],
             ),
@@ -2594,7 +2621,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   valueListenable: _splashReveal,
                   builder: (_, reveal, child) {
                     final t = Curves.easeOutCubic.transform(reveal.clamp(0.0, 1.0));
-                    if (t >= 0.999) return child!;
                     return Opacity(
                       opacity: (0.45 + 0.55 * t).clamp(0.0, 1.0),
                       child: Transform.translate(

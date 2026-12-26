@@ -140,7 +140,7 @@ class CardData {
             : rawHolder;
     return CardData(
       id: (json['id'] ?? 'card-1').toString(),
-      provider: (json['provider'] ?? 'Tapat JCOP4').toString(),
+      provider: (json['provider'] ?? 'Tapat Card').toString(),
       cardNumber: (json['cardNumber'] ?? '4532 •••• •••• 8821').toString(),
       holderName: safeHolder,
       expiry: (json['expiry'] ?? '12/28').toString(),

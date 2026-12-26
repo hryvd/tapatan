@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,19 +7,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:secure_nfc_pay/providers/user_provider.dart';
-import 'package:secure_nfc_pay/providers/wallet_cards_provider.dart';
 import 'package:secure_nfc_pay/screens/analytics_screen.dart';
 import 'package:secure_nfc_pay/screens/auth_screen.dart';
 import 'package:secure_nfc_pay/screens/camera_capture_overlay.dart';
 import 'package:secure_nfc_pay/screens/card_tap_popup_screen.dart';
 import 'package:secure_nfc_pay/screens/face_liveness_screen.dart';
 import 'package:secure_nfc_pay/screens/home_screen.dart';
+import 'package:secure_nfc_pay/screens/main_shell.dart';
 import 'package:secure_nfc_pay/screens/nfc_flow_screen.dart';
 import 'package:secure_nfc_pay/screens/nfc_unlock_screen.dart';
 import 'package:secure_nfc_pay/screens/profile_screen.dart';
 import 'package:secure_nfc_pay/screens/security_info_screen.dart';
 import 'package:secure_nfc_pay/screens/virtual_cards_screen.dart';
 import 'package:secure_nfc_pay/services/account_backend_service.dart';
+import 'package:secure_nfc_pay/services/nfc_context_bridge.dart';
 import 'package:secure_nfc_pay/ui/card_face.dart' as ui_card;
 import 'package:secure_nfc_pay/ui/card_nfc_scanner.dart';
 import 'package:secure_nfc_pay/ui/motion.dart';
@@ -475,21 +478,37 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Tap to Activate Card'), findsOneWidget);
+    expect(find.text('Tap the card to activate'), findsOneWidget);
+    expect(find.text('Tap to Activate Card'), findsNothing);
     expect(find.text('Arm card for NFC payment'), findsNothing);
     expect(find.text('Enrolled'), findsNothing);
     expect(find.text('KYC Verified'), findsNothing);
     expect(find.text('TPT'), findsNothing);
+    expect(find.textContaining('JCOP4'), findsNothing);
     expect(tester.takeException(), isNull);
 
-    // Armed HomeScreen renders Tap to Pay + Hold · Tuck hold button
+    // Armed HomeScreen shows hold-to-pull deactivate hint & non-JCOP4 active timer pill
     final homeContainer =
         ProviderScope.containerOf(tester.element(find.byType(HomeScreen)));
     homeContainer.read(userProvider.notifier).armCard();
     await tester.pump();
-    expect(find.text('Tap to Pay'), findsOneWidget);
-    expect(find.text('Hold · Tuck'), findsOneWidget);
-    expect(find.byType(HoldButton), findsOneWidget);
+    expect(find.text('Hold the card to pull and deactivate'), findsOneWidget);
+    expect(find.text('Tap to Pay'), findsNothing);
+    expect(find.text('Hold · Tuck'), findsNothing);
+    expect(find.text('READY · TAPAT LIVE'), findsNothing);
+    expect(find.textContaining('TAPAT ACTIVE'), findsOneWidget);
+    expect(find.textContaining('JCOP4'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // Long-pressing the raised active card pulls it down & deactivates it
+    await tester.longPress(
+      find.bySemanticsLabel(RegExp(r'Active card ')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(homeContainer.read(userProvider).cardArmed, isFalse);
+    expect(find.text('Tap the card to activate'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 2500));
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(
@@ -802,11 +821,15 @@ void main() {
           ),
         );
     await tester.pump(const Duration(milliseconds: 800));
-    expect(find.text('CARDS OUT OF WALLET'), findsOneWidget);
-    expect(find.text('BPI Savings'), findsWidgets);
+    expect(find.text('CARDS OUT OF WALLET'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp(r'Select BPI Savings')), findsOneWidget);
     await tester.tap(find.text('Spread'));
     await tester.pump(const Duration(milliseconds: 800));
     expect(find.text('All Cards Out (2)'), findsOneWidget);
+    final spreadGrid = tester.widget<GridView>(find.byType(GridView));
+    final spreadDelegate =
+        spreadGrid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+    expect(spreadDelegate.crossAxisCount, 2);
     expect(tester.takeException(), isNull);
 
     // 5. CardNfcScanStage renders all 5 states cleanly without overflow
@@ -937,14 +960,16 @@ void main() {
       tester.view.physicalSize = vp;
       tester.view.devicePixelRatio = 1.0;
 
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(home: Scaffold(body: VirtualCardsScreen())),
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: Scaffold(body: VirtualCardsScreen())),
         ),
       );
       await tester.pump(const Duration(milliseconds: 500));
-      final container =
-          ProviderScope.containerOf(tester.element(find.byType(VirtualCardsScreen)));
       container.read(userProvider.notifier).addVirtualCard(
             CardData(
               id: 'card-tapat-primary',
@@ -990,7 +1015,25 @@ void main() {
       expect(find.bySemanticsLabel('Open wallet'), findsNothing);
       expect(find.bySemanticsLabel('Close wallet'), findsNothing);
 
-      // Select sibling card along the circular arc
+      // Wallet color dots are moved off Cards/Home into Profile -> Personalization
+      expect(find.bySemanticsLabel('brown wallet leather'), findsNothing);
+
+      // Tapping the translucent MagSafe wallet opens the 2-column multi-row grid
+      await tester.tap(find.bySemanticsLabel('Expand wallet'));
+      await tester.pumpAndSettle();
+      expect(find.text('All Cards (3)'), findsOneWidget);
+      final grid = tester.widget<GridView>(find.byType(GridView));
+      final delegate =
+          grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+      expect(delegate.crossAxisCount, 2);
+
+      // Picking a card from the 2-col grid selects it and closes the expanded grid
+      await tester.tap(find.bySemanticsLabel(RegExp(r'Pick Tapat Smart Card')));
+      await tester.pumpAndSettle();
+      expect(container.read(userProvider).activeCardId, 'card-tapat-primary');
+      expect(find.text('All Cards (3)'), findsNothing);
+
+      // Re-select UnionBank Go along the circular arc on the Cards page
       await tester.tap(find.bySemanticsLabel(RegExp(r'Select UnionBank Go')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
@@ -1000,11 +1043,6 @@ void main() {
         find.bySemanticsLabel(RegExp(r'Active card UnionBank Go')),
         findsOneWidget,
       );
-
-      // Leather choice shares via walletLeatherProvider
-      await tester.tap(find.bySemanticsLabel('brown wallet leather'));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(container.read(walletLeatherProvider), WalletLeatherFinish.brown);
       expect(tester.takeException(), isNull);
 
       // Switch to HomeScreen sharing the same container and verify exact wallet parity
@@ -1016,6 +1054,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(ShipbitsWallet), findsOneWidget);
+      expect(find.bySemanticsLabel('brown wallet leather'), findsNothing);
       expect(find.text('open'), findsNothing);
       expect(find.text('close'), findsNothing);
       expect(
@@ -1026,6 +1065,12 @@ void main() {
         find.bySemanticsLabel(RegExp(r'Active card UnionBank Go')),
         findsOneWidget,
       );
+      // Tapping Home wallet also opens 2-column grid cleanly
+      await tester.tap(find.bySemanticsLabel('Expand wallet'));
+      await tester.pumpAndSettle();
+      expect(find.text('All Cards (3)'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Collapse wallet'));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
 
@@ -1088,27 +1133,44 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
 
+    // Popup shows 1 swipeable card via PageView (no bottom card pill buttons)
+    expect(find.byType(PageView), findsOneWidget);
+    expect(find.widgetWithText(PressScale, 'Tapat Smart Card'), findsNothing);
+
     // Card tap payload immediately activates the active card without extra tap
     expect(container.read(userProvider).cardArmed, isTrue);
     expect(container.read(userProvider).activeCardId, 'card-bpi');
     expect(find.text('BPI Savings Active'), findsOneWidget);
 
+    // Swiping the single-card PageView switches active card without extra buttons
+    await tester.drag(find.byType(PageView), const Offset(360, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(container.read(userProvider).activeCardId, 'card-tapat-primary');
+    expect(find.text('Tapat Smart Card Active'), findsOneWidget);
+
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getInt(UserNotifier.kPrefsArmedUntil) ?? 0, greaterThan(0));
-    expect(prefs.getString(UserNotifier.kPrefsArmedCardId), 'card-bpi');
+    expect(prefs.getString(UserNotifier.kPrefsArmedCardId), 'card-tapat-primary');
 
-    // User can quietly deactivate and re-arm manually from the popup if needed
-    await tester.tap(find.text('Deactivate'));
+    // Bottom Deactivate, Done · Return to Home, and 'activated for tap payments' banner are removed
+    expect(find.text('Deactivate'), findsNothing);
+    expect(find.text('Done · Return to Home'), findsNothing);
+    expect(find.textContaining('activated for tap payments'), findsNothing);
+
+    container.read(userProvider.notifier).disarmCard();
     await tester.pump(const Duration(milliseconds: 250));
     expect(container.read(userProvider).cardArmed, isFalse);
-    expect(find.text('Activate BPI Savings?'), findsOneWidget);
+    expect(find.text('Activate Tapat Smart Card?'), findsOneWidget);
 
     await tester.tap(find.text('Activate Card'));
     await tester.pump(const Duration(milliseconds: 250));
     expect(container.read(userProvider).cardArmed, isTrue);
-    expect(find.text('BPI Savings Active'), findsOneWidget);
+    expect(find.text('Tapat Smart Card Active'), findsOneWidget);
+    expect(find.textContaining('activated for tap payments'), findsNothing);
 
-    // HomeScreen uses smaller calm bell & lock buttons (<= 32px)
+    // HomeScreen uses bare (no white circle) calm bell & lock buttons (<= 32px)
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -1120,6 +1182,7 @@ void main() {
     expect(headerIconBtns.length, greaterThanOrEqualTo(2));
     for (final b in headerIconBtns) {
       expect(b.size, lessThanOrEqualTo(32));
+      expect(b.bare, isTrue);
     }
     expect(tester.takeException(), isNull);
   });
@@ -1145,8 +1208,8 @@ void main() {
                 ShipbitsStorageMeter(
                   caption: 'Total allocated spend',
                   capacity: 1000,
-                  segments: const [
-                    MeterSegment(label: 'NFC Taps', value: 600, color: T.teal, detail: '60% of spend'),
+                  segments: [
+                    const MeterSegment(label: 'NFC Taps', value: 600, color: T.teal, detail: '60% of spend'),
                     MeterSegment(label: 'Sar-E', value: 400, color: T.skyDeep, detail: '40% of spend'),
                   ],
                 ),
@@ -1266,6 +1329,813 @@ void main() {
         expect(hwColors, isNot(contains(const Color(0xFF38BDF8))));
       }
       expect(find.bySemanticsLabel(RegExp(r'gold pads forged')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('Home enlarges ONLY main focus card while sibling cards stay small and swipeable/tappable', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await AccountBackendService.initialize();
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    // Cards screen keeps compact 224px focus width (wait for async init first)
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: Scaffold(body: VirtualCardsScreen())),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+
+    container.read(userProvider.notifier).addVirtualCard(
+          CardData(
+            id: 'card-tapat-primary',
+            provider: 'Tapat Smart Card',
+            cardNumber: '4532 •••• •••• 8821',
+            holderName: 'TAPAT MEMBER',
+            expiry: '12/29',
+            cvv: '882',
+            type: 'visa',
+            colors: const [Color(0xFF0369A1), Color(0xFF0891B2)],
+          ),
+        );
+    container.read(userProvider.notifier).addVirtualCard(
+          CardData(
+            id: 'card-union',
+            provider: 'UnionBank Go',
+            cardNumber: '5412 •••• •••• 7744',
+            holderName: 'TAPAT MEMBER',
+            expiry: '10/29',
+            cvv: '321',
+            type: 'bank',
+            colors: const [Color(0xFF1E3A8A), Color(0xFF0284C7)],
+          ),
+        );
+    container.read(userProvider.notifier).addVirtualCard(
+          CardData(
+            id: 'card-maya',
+            provider: 'Maya Virtual',
+            cardNumber: '4111 •••• •••• 1122',
+            holderName: 'TAPAT MEMBER',
+            expiry: '08/30',
+            cvv: '554',
+            type: 'visa',
+            colors: const [Color(0xFF0F766E), Color(0xFF14B8A6)],
+          ),
+        );
+    container.read(userProvider.notifier).setActiveCard('card-union');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 600));
+
+    final cardsActiveRect = tester.getRect(
+      find.bySemanticsLabel(RegExp(r'Active card UnionBank Go')),
+    );
+    expect(cardsActiveRect.width, lessThanOrEqualTo(260.0));
+
+    // Home screen enlarges ONLY main focus card (>= 275px) while keeping siblings small
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: Scaffold(body: HomeScreen())),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 600));
+
+    final homeActiveRect = tester.getRect(
+      find.bySemanticsLabel(RegExp(r'Active card UnionBank Go')),
+    );
+    final homeSiblingRect = tester.getRect(
+      find.bySemanticsLabel(RegExp(r'Select Maya Virtual')),
+    );
+    expect(homeActiveRect.width, greaterThanOrEqualTo(275.0));
+    expect(homeActiveRect.width, greaterThan(cardsActiveRect.width));
+    expect(homeSiblingRect.width, lessThan(homeActiveRect.width * 0.55));
+
+    // Home deep tuck hides >50% of the resting focus card behind the front sleeve
+    final homeWallet = tester.widget<ShipbitsWallet>(find.byType(ShipbitsWallet));
+    expect(homeWallet.tuckCardDeep, isTrue);
+    final homePocketRect = tester.getRect(find.bySemanticsLabel('Expand wallet'));
+    final visibleTopPortion = homePocketRect.top - homeActiveRect.top;
+    expect(visibleTopPortion, lessThan(homeActiveRect.height * 0.60));
+
+    // Sibling card on Home remains directly tappable along the arc
+    await tester.tap(find.bySemanticsLabel(RegExp(r'Select Maya Virtual')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(container.read(userProvider).activeCardId, 'card-maya');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Popup backdrops use pure fade-in (no SlideTransition) and NfcContextBridge suppresses stale scans', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await AccountBackendService.initialize();
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // 1. Verify NfcContextBridge monotonic generation & MethodChannel signaling
+    NfcContextBridge.resetForTest();
+    final recorded = <(String, Object?)>[];
+    const ctxChannel = MethodChannel('com.sare.secure_nfc_pay/nfc_context');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(ctxChannel, (call) async {
+      recorded.add((call.method, call.arguments));
+      return true;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(ctxChannel, null);
+    });
+
+    final g1 = await NfcContextBridge.beginScan();
+    final g2 = await NfcContextBridge.beginScan();
+    await NfcContextBridge.endScan(g1); // Stale gen must NOT clear in-app scan
+    expect(recorded, [
+      ('setInAppScanActive', true),
+      ('setInAppScanActive', true),
+    ]);
+    await NfcContextBridge.endScan(g2);
+    expect(recorded.last, ('setInAppScanActive', false));
+
+    // 2. CardTapPopupScreen dark tint fades from 0 -> 1 with zero SlideTransition
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: CardTapPopupScreen(
+            initialTapPayload: {'hasTag': false},
+          ),
+        ),
+      ),
+    );
+    final initialFade = tester.widget<FadeTransition>(
+      find.byKey(const ValueKey('popup-backdrop-fade')),
+    );
+    expect(initialFade.opacity.value, 0.0);
+    expect(
+      find.descendant(
+        of: find.byType(CardTapPopupScreen),
+        matching: find.byType(SlideTransition),
+      ),
+      findsNothing,
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
+    final settledFade = tester.widget<FadeTransition>(
+      find.byKey(const ValueKey('popup-backdrop-fade')),
+    );
+    expect(settledFade.opacity.value, closeTo(1.0, 0.02));
+
+    // 3. MainShell in-app NFC overlay dark tint sits outside any SlideTransition
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: MainShell()),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final backdropFinder = find.byKey(const ValueKey('nfc-overlay-backdrop-fade'));
+    expect(backdropFinder, findsOneWidget);
+    expect(tester.widget<AnimatedOpacity>(backdropFinder).opacity, 0.0);
+    expect(
+      find.descendant(
+        of: find.byType(MainShell),
+        matching: find.ancestor(
+          of: backdropFinder,
+          matching: find.byType(SlideTransition),
+        ),
+      ),
+      findsNothing,
+    );
+
+    await tester.tap(find.text('Tap the card to activate'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<AnimatedOpacity>(backdropFinder).opacity, 1.0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ShipbitsTimerRoll slides ONLY changed digit upward and CardNfcScanStage has no vertical scan beam', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var label = '4:59';
+    late void Function(VoidCallback) setLocal;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: StatefulBuilder(
+              builder: (_, setState) {
+                setLocal = setState;
+                return ShipbitsTimerRoll(
+                  text: label,
+                  style: T.mono(12, w: T.w700),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    setLocal(() => label = '4:58');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+
+    // Only the last digit ('9' -> '8') animates with both old & new digits in a Transform/Opacity
+    expect(find.text('9'), findsOneWidget);
+    expect(find.text('8'), findsOneWidget);
+    expect(find.text('4'), findsOneWidget);
+    expect(find.text(':'), findsOneWidget);
+    expect(find.text('5'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('9'), findsNothing);
+    expect(find.text('8'), findsOneWidget);
+
+    // CardNfcScanStage never sets scanBeamProgress on TapatCard3D
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: CardNfcScanStage(
+              state: CardScanState.scanning,
+              handle: '@clean',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 150));
+    final card3d = tester.widget<TapatCard3D>(find.byType(TapatCard3D));
+    expect(card3d.scanBeamProgress, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Revamped AppBottomNav uses solid monochrome inactive icons, close green active two-tone, and draggable Liquid Glass pill', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var currentIdx = 0;
+    late void Function(VoidCallback) setLocal;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (_, setState) {
+            setLocal = setState;
+            return Scaffold(
+              backgroundColor: T.bg,
+              body: Stack(
+                children: [
+                  const Center(child: Text('NAV')),
+                  AppBottomNav.positioned(
+                    index: currentIdx,
+                    onTap: (next) => setLocal(() => currentIdx = next),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final navIcons =
+        tester.widgetList<ShipbitsMonoIcon>(find.descendant(
+          of: find.byType(AppBottomNav),
+          matching: find.byType(ShipbitsMonoIcon),
+        )).toList();
+    expect(navIcons.length, 5);
+    expect(navIcons[0].active, isTrue);
+    expect(navIcons[0].monochrome, isFalse);
+    for (var i = 1; i < navIcons.length; i++) {
+      expect(navIcons[i].active, isFalse);
+      expect(navIcons[i].monochrome, isTrue);
+    }
+
+    // Rail keeps 1 BackdropFilter while pill has ZERO shadow, stroke, or highlight
+    expect(
+      find.descendant(
+        of: find.byType(AppBottomNav),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+    for (final decBox in tester.widgetList<DecoratedBox>(
+      find.descendant(
+        of: find.byType(AppBottomNav),
+        matching: find.byType(DecoratedBox),
+      ),
+    )) {
+      final dec = decBox.decoration;
+      if (dec is BoxDecoration) {
+        expect(dec.boxShadow, isNull);
+        expect(dec.border, isNull);
+      }
+    }
+
+    // Horizontal drag from Home (slot 0) across to Analytics (slot 3) switches page cleanly on release
+    final navRect = tester.getRect(find.byType(AppBottomNav));
+    final slotW = (navRect.width - 10) / 5.0;
+    final startPoint = Offset(navRect.left + 5 + slotW * 0.5, navRect.center.dy);
+    final gesture = await tester.startGesture(startPoint);
+    await tester.pump(const Duration(milliseconds: 40));
+    await gesture.moveBy(Offset(slotW * 3.0, 0));
+    await tester.pump(const Duration(milliseconds: 80));
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(currentIdx, 3);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('MainShell switches tabs with TabPageSkeleton fade & Home wallet balance adapts color for contrast', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await AccountBackendService.initialize();
+
+    // Verify pure-white, zero-shadow wallet pocket foreground palette across finishes
+    for (final finish in WalletLeatherFinish.values) {
+      final p = walletPocketPaletteFor(
+        finish,
+        isDark: false,
+        tuckedCardBaseColor: const Color(0xFF071626),
+        cardTuckedBehind: true,
+      );
+      expect(p.primary, Colors.white);
+      expect(p.label, Colors.white);
+      expect(p.subtitle, Colors.white);
+      expect(p.armedAccent, Colors.white);
+      expect(p.chevronFg, Colors.white);
+      expect(p.chevronBg, Colors.transparent);
+      expect(p.textShadows, isEmpty);
+    }
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: MainShell()),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byType(TabPageSkeleton), findsNothing);
+    expect(find.byType(HomeScreen), findsOneWidget);
+
+    // Switching to Analytics renders lightweight skeleton boxes immediately, then fades in Insights
+    await tester.tap(find.bySemanticsLabel('Analytics'));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byType(TabPageSkeleton), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(find.byType(TabPageSkeleton), findsNothing);
+    expect(find.text('Insights'), findsOneWidget);
+    expect(find.text('No activity yet'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('VirtualCardsScreen shows distinct Spread/Focus icons, 2-col Spread grid, Flip 180°, live X-Ray coded content, and Hold Freeze', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await AccountBackendService.initialize();
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: Scaffold(body: VirtualCardsScreen())),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+
+    container.read(userProvider.notifier).addVirtualCard(
+          CardData(
+            id: 'card-tapat-primary',
+            provider: 'Tapat Card',
+            cardNumber: '4532 •••• •••• 8821',
+            holderName: 'TAPAT MEMBER',
+            expiry: '12/29',
+            cvv: '882',
+            type: 'visa',
+            colors: const [Color(0xFF0369A1), Color(0xFF0891B2)],
+          ),
+        );
+    container.read(userProvider.notifier).addVirtualCard(
+          CardData(
+            id: 'card-extra-2',
+            provider: 'BPI Go',
+            cardNumber: '5412 •••• •••• 4411',
+            holderName: 'TAPAT MEMBER',
+            expiry: '09/29',
+            cvv: '311',
+            type: 'bank',
+            colors: const [Color(0xFF1E3A8A), Color(0xFF0284C7)],
+          ),
+        );
+    await tester.pump(const Duration(milliseconds: 500));
+
+    // Pulled-out wallet & no duplicate list
+    final wallet = tester.widget<ShipbitsWallet>(find.byType(ShipbitsWallet));
+    expect(wallet.cardPulledOut, isTrue);
+    expect(find.text('CARDS OUT OF WALLET'), findsNothing);
+
+    // Distinct Spread (grid_view_rounded) -> Focus (view_carousel_rounded) icons + 2-column GridView
+    expect(find.byIcon(Icons.grid_view_rounded), findsOneWidget);
+    await tester.tap(find.text('Spread'));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byIcon(Icons.view_carousel_rounded), findsOneWidget);
+    final grid = tester.widget<GridView>(find.byType(GridView));
+    expect(
+      (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount).crossAxisCount,
+      2,
+    );
+    await tester.tap(find.text('Focus'));
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // Flip 180° flips card in-place inside ShipbitsWallet revealing card details
+    await tester.tap(find.text('Flip 180°'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(tester.widget<ShipbitsWallet>(find.byType(ShipbitsWallet)).flipped, isTrue);
+    expect(find.text('CARD NUMBER'), findsOneWidget);
+
+    // X-Ray shows coded content encoded on the Tapatan card
+    await tester.tap(find.text('X-Ray'));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('Coded Card Content'), findsOneWidget);
+    expect(find.text('Bound Account'), findsOneWidget);
+    expect(find.text('Coded Balance & Seq'), findsOneWidget);
+    expect(find.text('Offline Voucher'), findsOneWidget);
+    expect(find.text('Read Live Chip'), findsOneWidget);
+    expect(find.text('Hold · Freeze'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('SplashIntro v2 morphs 6 key rectangles into Tapatan 6-dot asterisk safe wheel and swings vault doors open', (tester) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    for (final vp in const [Size(360, 780), Size(390, 844)]) {
+      tester.view.physicalSize = vp;
+      tester.view.devicePixelRatio = 1.0;
+
+      var doneCount = 0;
+      var lastReveal = -1.0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SplashIntro(
+              key: ValueKey(vp),
+              onRevealProgress: (v) => lastReveal = v,
+              onDone: () => doneCount++,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // t = 150ms (lockup fades in, doors still closed)
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(doneCount, 0);
+      expect(lastReveal, 0.0);
+
+      // t = 850ms..1350ms (6 rectangles morph into 6 Tapatan dots + asterisk spoke formation)
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(doneCount, 0);
+      expect(lastReveal, 0.0);
+
+      // t = 2250ms (wheel rotated & vault safe doors mid-opening)
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(doneCount, 0);
+      expect(lastReveal, greaterThan(0.0));
+      expect(lastReveal, lessThan(1.0));
+
+      // t = 2700ms (completed cleanly)
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(doneCount, 1);
+      expect(lastReveal, 1.0);
+      expect(tester.takeException(), isNull);
+    }
+
+    // Tap to skip completes immediately and invokes onDone once
+    var tappedDone = 0;
+    var tappedReveal = 0.0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SplashIntro(
+            key: const ValueKey('splash-tap-skip'),
+            onRevealProgress: (v) => tappedReveal = v,
+            onDone: () => tappedDone++,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.byType(SplashIntro));
+    await tester.pump();
+    expect(tappedDone, 1);
+    expect(tappedReveal, 1.0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AuthScreen launches directly into active NFC card scanning without idle jitter or remount across splash end', (tester) async {
+    await tester.runAsync(() async {
+      SharedPreferences.setMockInitialValues({});
+      await AccountBackendService.initialize();
+      final reg = await AccountBackendService.registerAccount(
+        name: 'Marco Santos',
+        email: 'marco.nfc@tapat.ph',
+        pin: '112233',
+        cardId: 'CARD_MARCO_NFC',
+      );
+      expect(reg.success, isTrue);
+      await AccountBackendService.signOut();
+    });
+
+    const codec = StandardMessageCodec();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const isEnabledChannel =
+        'dev.flutter.pigeon.nfc_manager.HostApiPigeon.nfcAdapterIsEnabled';
+    const enableReaderChannel =
+        'dev.flutter.pigeon.nfc_manager.HostApiPigeon.nfcAdapterEnableReaderMode';
+    const disableReaderChannel =
+        'dev.flutter.pigeon.nfc_manager.HostApiPigeon.nfcAdapterDisableReaderMode';
+    messenger.setMockMessageHandler(
+      isEnabledChannel,
+      (_) async => codec.encodeMessage(<Object?>[true]),
+    );
+    messenger.setMockMessageHandler(
+      enableReaderChannel,
+      (_) async => codec.encodeMessage(<Object?>[null]),
+    );
+    messenger.setMockMessageHandler(
+      disableReaderChannel,
+      (_) async => codec.encodeMessage(<Object?>[null]),
+    );
+    addTearDown(() {
+      messenger.setMockMessageHandler(isEnabledChannel, null);
+      messenger.setMockMessageHandler(enableReaderChannel, null);
+      messenger.setMockMessageHandler(disableReaderChannel, null);
+    });
+
+    AuthScreen.resetSplashShownForTest();
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: AuthScreen(showSplash: true)),
+      ),
+    );
+    // Let _initializeAuthState() async SharedPreferences work finish while SplashIntro is still open
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byType(SplashIntro), findsOneWidget);
+    expect(find.text('Welcome back, Marco'), findsOneWidget);
+    // Already actively scanning on the very first quick-unlock frame (zero idle->jitter transition)
+    expect(find.text('Hold your card near the phone...'), findsOneWidget);
+    expect(find.text('Tap card or enter PIN to sign in'), findsNothing);
+    final quickUnlockCardFinder = find.descendant(
+      of: find.byKey(const ValueKey(AuthView.quickUnlock)),
+      matching: find.byType(TapatCard3D),
+    );
+    final cardDuringSplash = tester.widget<TapatCard3D>(quickUnlockCardFinder);
+    expect(cardDuringSplash.armed, isTrue);
+    expect(cardDuringSplash.nfcActive, isTrue);
+    final cardElementBeforeSplashEnd = tester.element(quickUnlockCardFinder);
+
+    // Complete SplashIntro and verify zero remount and unbroken active scanning
+    await tester.pump(const Duration(milliseconds: 2500));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.byType(SplashIntro), findsNothing);
+    final cardElementAfterSplashEnd = tester.element(quickUnlockCardFinder);
+    expect(identical(cardElementBeforeSplashEnd, cardElementAfterSplashEnd), isTrue);
+    expect(find.text('Hold your card near the phone...'), findsOneWidget);
+    final cardAfterSplash = tester.widget<TapatCard3D>(quickUnlockCardFinder);
+    expect(cardAfterSplash.armed, isTrue);
+    expect(cardAfterSplash.nfcActive, isTrue);
+
+    // Switching quickUnlock -> login preserves active NFC scan immediately with zero idle flash
+    await tester.tap(find.text('Switch'));
+    await tester.pump();
+    expect(find.text('HARDWARE SIGN IN'), findsOneWidget);
+    expect(find.text('Scanning your card...'), findsOneWidget);
+    expect(find.text('Hold card near the back of your phone'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Scanning your card...'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Unmount and drain internal NfcService 20s read timeout cleanly
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 21));
+  });
+
+  testWidgets('ShipbitsWallet waits for CardFlightPageRoute then smoothly fades frosted blur in with TileMode.clamp, and ProgressiveTabStage avoids Opacity saveLayer on tab content', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await AccountBackendService.initialize();
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // A) Route transition: ShipbitsWallet waits for CardFlightPageRoute, then fades blur sigma 0 -> 14
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          key: const ValueKey('blur-route-app'),
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(ctx).push(
+                      CardFlightPageRoute<void>(
+                        builder: (_) => const Scaffold(body: HomeScreen()),
+                      ),
+                    );
+                  },
+                  child: const Text('Unlock'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Unlock'));
+    await tester.pump();
+
+    // Mid CardFlightPageRoute (route elapsed 300ms < 480ms): pocket uses frost-veil boost with zero BackdropFilter jitter
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(ShipbitsWallet), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(ShipbitsWallet),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
+
+    // Right after CardFlightPageRoute completes (220ms later -> 520ms elapsed) + 120ms: blur mid-fade (0 < sigma < 14)
+    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    final midFinder = find.descendant(
+      of: find.byType(ShipbitsWallet),
+      matching: find.byType(BackdropFilter),
+    );
+    expect(midFinder, findsOneWidget);
+    final midBackdrop = tester.widget<BackdropFilter>(midFinder);
+    expect(
+      midBackdrop.filter,
+      isNot(ui.ImageFilter.blur(sigmaX: 0.0, sigmaY: 0.0, tileMode: ui.TileMode.clamp)),
+    );
+    expect(
+      midBackdrop.filter,
+      isNot(ui.ImageFilter.blur(sigmaX: 14.0, sigmaY: 14.0, tileMode: ui.TileMode.clamp)),
+    );
+
+    // Settled after 280ms blur fade: full sigma 14.0 with TileMode.clamp
+    await tester.pump(const Duration(milliseconds: 220));
+    final settledBackdrop = tester.widget<BackdropFilter>(midFinder);
+    expect(
+      settledBackdrop.filter,
+      ui.ImageFilter.blur(sigmaX: 14.0, sigmaY: 14.0, tileMode: ui.TileMode.clamp),
+    );
+    expect(tester.takeException(), isNull);
+
+    // B) ProgressiveTabStage switches Home <-> Cards cleanly without wrapping tab content in FadeTransition
+    for (final vp in const [Size(360, 780), Size(390, 844)]) {
+      tester.view.physicalSize = vp;
+      tester.view.devicePixelRatio = 1.0;
+
+      final shellContainer = ProviderContainer();
+      addTearDown(shellContainer.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: shellContainer,
+          child: MaterialApp(
+            key: ValueKey('shell-blur-app-$vp'),
+            home: const MainShell(),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 450));
+
+      expect(
+        find.ancestor(
+          of: find.byType(HomeScreen),
+          matching: find.descendant(
+            of: find.byType(ProgressiveTabStage),
+            matching: find.byType(FadeTransition),
+          ),
+        ),
+        findsNothing,
+      );
+
+      // Home -> Cards
+      await tester.tap(find.bySemanticsLabel('Cards'));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(find.byType(TabPageSkeleton), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 360));
+      expect(find.byType(TabPageSkeleton), findsNothing);
+      expect(find.byType(VirtualCardsScreen), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byType(VirtualCardsScreen),
+          matching: find.descendant(
+            of: find.byType(ProgressiveTabStage),
+            matching: find.byType(FadeTransition),
+          ),
+        ),
+        findsNothing,
+      );
+      final cardsBackdrop = tester.widget<BackdropFilter>(
+        find.descendant(
+          of: find.byType(ShipbitsWallet),
+          matching: find.byType(BackdropFilter),
+        ),
+      );
+      expect(
+        cardsBackdrop.filter,
+        ui.ImageFilter.blur(sigmaX: 14.0, sigmaY: 14.0, tileMode: ui.TileMode.clamp),
+      );
+
+      // Cards -> Home
+      await tester.tap(find.bySemanticsLabel('Home'));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(find.byType(TabPageSkeleton), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 360));
+      expect(find.byType(TabPageSkeleton), findsNothing);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      final homeBackdrop = tester.widget<BackdropFilter>(
+        find.descendant(
+          of: find.byType(ShipbitsWallet),
+          matching: find.byType(BackdropFilter),
+        ),
+      );
+      expect(
+        homeBackdrop.filter,
+        ui.ImageFilter.blur(sigmaX: 14.0, sigmaY: 14.0, tileMode: ui.TileMode.clamp),
+      );
       expect(tester.takeException(), isNull);
     }
   });

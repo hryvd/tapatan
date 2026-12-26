@@ -45,11 +45,10 @@ class CardNfcScanStage extends StatefulWidget {
 class _CardNfcScanStageState extends State<CardNfcScanStage>
     with TickerProviderStateMixin {
   late final AnimationController _pulseCtrl;
-  late final AnimationController _beamCtrl;
   late final AnimationController _liftCtrl;
   late final AnimationController _shakeCtrl;
 
-  static const _curveSmooth = Cubic(0.22, 1.0, 0.36, 1.0);
+  static const _curveSmooth = Cubic(0.16, 1.0, 0.3, 1.0);
 
   @override
   void initState() {
@@ -57,10 +56,6 @@ class _CardNfcScanStageState extends State<CardNfcScanStage>
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2200),
-    );
-    _beamCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1750),
     );
     _liftCtrl = AnimationController(
       vsync: this,
@@ -77,21 +72,11 @@ class _CardNfcScanStageState extends State<CardNfcScanStage>
   void _syncLoops() {
     final active = widget.state == CardScanState.scanning ||
         widget.state == CardScanState.verifying;
-    final beamSpeedMs =
-        widget.state == CardScanState.verifying ? 1150 : 1750;
 
-    if (active) {
-      if (_beamCtrl.duration?.inMilliseconds != beamSpeedMs) {
-        _beamCtrl.duration = Duration(milliseconds: beamSpeedMs);
-      }
+    if (active || widget.state == CardScanState.retry) {
       if (!_pulseCtrl.isAnimating) _pulseCtrl.repeat();
-      if (!_beamCtrl.isAnimating) _beamCtrl.repeat();
-    } else if (widget.state == CardScanState.retry) {
-      if (!_pulseCtrl.isAnimating) _pulseCtrl.repeat();
-      _beamCtrl.stop();
     } else {
       _pulseCtrl.stop();
-      _beamCtrl.stop();
     }
 
     if (widget.state == CardScanState.success) {
@@ -115,7 +100,6 @@ class _CardNfcScanStageState extends State<CardNfcScanStage>
   @override
   void dispose() {
     _pulseCtrl.dispose();
-    _beamCtrl.dispose();
     _liftCtrl.dispose();
     _shakeCtrl.dispose();
     super.dispose();
@@ -165,7 +149,6 @@ class _CardNfcScanStageState extends State<CardNfcScanStage>
               child: AnimatedBuilder(
                 animation: Listenable.merge([
                   _pulseCtrl,
-                  _beamCtrl,
                   _liftCtrl,
                   _shakeCtrl,
                 ]),
@@ -198,34 +181,33 @@ class _CardNfcScanStageState extends State<CardNfcScanStage>
                         ),
                       ),
 
-                      // 3D Obsidian Card with scan beam + gold EMV pins strictly locked to the card transform
+                      // 3D Obsidian Card with gold EMV pins & RF pulse (zero vertical light bar)
                       Transform.translate(
                         offset: Offset(shakeDx, floatDy - 4.0 * liftT),
-                        child: SizedBox(
-                          width: cardW,
-                          height: cardH,
-                          child: TapatCard3D(
-                            handle: widget.handle,
-                            holder: widget.holder,
-                            cardNumber: widget.cardNumber,
-                            compact: widget.compact,
-                            forgedPads: 6,
-                            litPads: isRetry ? 0 : widget.litPads,
-                            hardwareInteraction: true,
-                            chipError: isRetry,
-                            nfcActive: activeField || isSuccess,
-                            armed: isVerifying || isSuccess,
-                            scanBeamProgress: (!reduceMotion && activeField)
-                                ? _beamCtrl.value
-                                : null,
-                            scanPulseProgress: (!reduceMotion && (activeField || isSuccess))
-                                ? _pulseCtrl.value
-                                : null,
-                            scanSuccess: isSuccess,
-                            badge: effectiveBadge,
-                            interactive: false,
-                            cameraPose: pose,
-                            onTap: widget.onTapCard,
+                        child: RepaintBoundary(
+                          child: SizedBox(
+                            width: cardW,
+                            height: cardH,
+                            child: TapatCard3D(
+                              handle: widget.handle,
+                              holder: widget.holder,
+                              cardNumber: widget.cardNumber,
+                              compact: widget.compact,
+                              forgedPads: 6,
+                              litPads: isRetry ? 0 : widget.litPads,
+                              hardwareInteraction: true,
+                              chipError: isRetry,
+                              nfcActive: activeField || isSuccess,
+                              armed: isVerifying || isSuccess,
+                              scanPulseProgress: (!reduceMotion && (activeField || isSuccess))
+                                  ? _pulseCtrl.value
+                                  : null,
+                              scanSuccess: isSuccess,
+                              badge: effectiveBadge,
+                              interactive: false,
+                              cameraPose: pose,
+                              onTap: widget.onTapCard,
+                            ),
                           ),
                         ),
                       ),

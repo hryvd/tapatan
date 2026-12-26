@@ -110,10 +110,10 @@ class TapatCard3D extends StatefulWidget {
 }
 
 class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin {
-  Offset _pointer = Offset.zero;
+  final ValueNotifier<Offset> _pointerNotifier = ValueNotifier<Offset>(Offset.zero);
+  final ValueNotifier<Offset> _gyroNotifier = ValueNotifier<Offset>(Offset.zero);
   Offset _releasePointer = Offset.zero;
   bool _pointerActive = false;
-  Offset _gyroTilt = Offset.zero;
   StreamSubscription<AccelerometerEvent>? _accelSub;
   DateTime _lastGyro = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -172,18 +172,19 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
   void _startGyro() {
     runZonedGuarded(() {
       _accelSub = accelerometerEventStream(
-        samplingPeriod: const Duration(milliseconds: 80),
+        samplingPeriod: SensorInterval.gameInterval,
       ).listen((e) {
         if (!mounted || !widget.gyro || _pointerActive) return;
         final now = DateTime.now();
-        if (now.difference(_lastGyro).inMilliseconds < 65) return;
+        if (now.difference(_lastGyro).inMilliseconds < 12) return;
         _lastGyro = now;
         final gx = (e.x / 9.8).clamp(-1.0, 1.0);
         final gy = ((e.y - 4.5) / 9.8).clamp(-1.0, 1.0);
         final raw = Offset(gx * 0.75, gy * 0.75);
-        final next = Offset.lerp(_gyroTilt, raw, 0.28)!;
-        if ((next - _gyroTilt).distance > 0.015) {
-          setState(() => _gyroTilt = next);
+        final cur = _gyroNotifier.value;
+        final next = Offset.lerp(cur, raw, 0.20)!;
+        if ((next - cur).distance > 0.004) {
+          _gyroNotifier.value = next;
         }
       }, onError: (_) {}, cancelOnError: true);
     }, (_, _) {});
@@ -222,7 +223,7 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
         if (sub != null) {
           unawaited(sub.cancel().catchError((_) {}));
         }
-        _gyroTilt = Offset.zero;
+        _gyroNotifier.value = Offset.zero;
       }
     }
   }
@@ -239,6 +240,8 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
     _poseCtrl.dispose();
     _armedCtrl.dispose();
     _pointerReturnCtrl.dispose();
+    _pointerNotifier.dispose();
+    _gyroNotifier.dispose();
     super.dispose();
   }
 
@@ -247,19 +250,16 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
     _pointerReturnCtrl.stop();
     final nx = ((localPos.dx / boxSize.width) - 0.5) * 2.0;
     final ny = ((localPos.dy / boxSize.height) - 0.5) * 2.0;
-    setState(() {
-      _pointer = Offset(nx.clamp(-1.0, 1.0), ny.clamp(-1.0, 1.0));
-      _pointerActive = true;
-    });
+    _pointerActive = true;
+    _pointerNotifier.value = Offset(nx.clamp(-1.0, 1.0), ny.clamp(-1.0, 1.0));
   }
 
   void _onPointerRelease() {
-    if (!_pointerActive && _pointer == Offset.zero) return;
-    setState(() {
-      _releasePointer = _pointer;
-      _pointer = Offset.zero;
-      _pointerActive = false;
-    });
+    final current = _pointerNotifier.value;
+    if (!_pointerActive && current == Offset.zero) return;
+    _releasePointer = current;
+    _pointerNotifier.value = Offset.zero;
+    _pointerActive = false;
     _pointerReturnCtrl.forward(from: 0);
   }
 
@@ -274,6 +274,301 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
       builder: (context, constraints) {
         final boxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 288.0;
         final boxH = boxW / 1.586;
+
+        final staticInterior = RepaintBoundary(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Diagonal brushed anodized sheen
+              const Opacity(
+                opacity: 0.35,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment(-0.9, -0.7),
+                      end: Alignment(0.9, 0.7),
+                      colors: [
+                        Colors.transparent,
+                        Color.fromRGBO(255, 255, 255, .06),
+                        Color.fromRGBO(56, 189, 248, .06),
+                        Colors.transparent,
+                      ],
+                      stops: [0.2, 0.46, 0.52, 0.72],
+                    ),
+                  ),
+                ),
+              ),
+              // Geometric NFC antenna watermark circles
+              Positioned(
+                right: widget.compact ? -20 : -32,
+                bottom: widget.compact ? -28 : -40,
+                child: Container(
+                  width: widget.compact ? 112 : 176,
+                  height: widget.compact ? 112 : 176,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color.fromRGBO(125, 211, 252, .06)),
+                  ),
+                ),
+              ),
+              Positioned(
+                right: widget.compact ? -4 : -8,
+                bottom: widget.compact ? -12 : -16,
+                child: Container(
+                  width: widget.compact ? 80 : 128,
+                  height: widget.compact ? 80 : 128,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color.fromRGBO(94, 234, 212, .07)),
+                  ),
+                ),
+              ),
+              // Curved glass top-bevel highlight
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color.fromRGBO(255, 255, 255, .10),
+                      Color.fromRGBO(255, 255, 255, .025),
+                      Colors.transparent,
+                    ],
+                    stops: [0.0, 0.12, 0.28],
+                  ),
+                ),
+              ),
+              // Top 1px specular rim
+              Positioned(
+                left: 32,
+                right: 32,
+                top: 0,
+                height: 1,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        Colors.transparent,
+                        activeWave
+                            ? (isHardware
+                                ? const Color(0x99FDE68A)
+                                : T.op(T.tealLight, .65))
+                            : T.white(.35),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+              // Card Interior Content
+              Padding(
+                padding: EdgeInsets.all(pad),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    // Top Row: @handle + badge + NFC logo
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.handle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: T.text(
+                                  widget.compact ? 14 : 17,
+                                  w: T.w700,
+                                  color: Colors.white,
+                                  ls: -0.34,
+                                  height: 1.05,
+                                ),
+                              ),
+                              if (widget.badge != null) ...[
+                                const SizedBox(height: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(999),
+                                    color: widget.armed
+                                        ? T.op(T.tealBright, .25)
+                                        : T.white(.10),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (widget.armed) ...[
+                                        Container(
+                                          width: 6,
+                                          height: 6,
+                                          decoration: const BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: T.tealMint,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                      ],
+                                      Flexible(
+                                        child: Text(
+                                          widget.badge!,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: T.mono(
+                                            8.5,
+                                            w: T.w700,
+                                            color: widget.armed ? T.tealLight : const Color(0xD9BAE6FD),
+                                            ls: 0.7,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TapatanLogo(
+                          size: TapatanLogoSize.xs,
+                          color: Colors.white,
+                          withWaves: true,
+                          wavesActive: activeWave,
+                        ),
+                      ],
+                    ),
+
+                    // Middle Row: 2x3 Interactive 6-Pad EMV Smart-Card Chip + Armed Telemetry
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        _SixPadEmvChip(
+                          compact: widget.compact,
+                          forgedPads: widget.forgedPads,
+                          litPads: widget.litPads,
+                          hardwareInteraction: isHardware,
+                          chipError: widget.chipError,
+                          scanPulseProgress: widget.scanPulseProgress,
+                        ),
+                        if (widget.armed && !widget.compact)
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                'READY TO TAP',
+                                style: T.mono(8.5, w: T.w700, color: T.tealLight, ls: 1.2),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'ISO 14443-4',
+                                style: T.mono(9.5, color: T.white(.60)),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+
+                    // Bottom Row: Optional PAN/holder or spacer
+                    if (widget.cardNumber != null || widget.holder != null)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (widget.cardNumber != null)
+                                  Text(
+                                    widget.cardNumber!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: T.mono(
+                                      widget.compact ? 10.5 : 12,
+                                      color: T.white(.75),
+                                      ls: 1.5,
+                                    ),
+                                  ),
+                                if (widget.holder != null) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    widget.holder!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: T.text(9.5, w: T.w600, color: T.white(.50), ls: 0.8),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'TAPAT ID',
+                            style: T.mono(8, w: T.w600, color: const Color(0xA67DD3FC), ls: 1.2),
+                          ),
+                        ],
+                      )
+                    else
+                      const SizedBox(height: 8),
+                  ],
+                ),
+              ),
+
+              // Subtle completion sheen (no vertical scanning bar)
+              if (widget.scanSuccess)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _TapatScanOverlayPainter(
+                        hardwareInteraction: isHardware,
+                        scanSuccess: widget.scanSuccess,
+                      ),
+                    ),
+                  ),
+                ),
+
+              // Frozen Sky Frost Overlay
+              if (widget.frozen)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(radius),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color(0x73FFFFFF),
+                            Color(0x30BAE6FD),
+                            Color(0x66FFFFFF),
+                          ],
+                        ),
+                      ),
+                      child: Center(
+                        child: Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: T.white(.88),
+                            boxShadow: T.pillShadow,
+                          ),
+                          child: Icon(LucideIcons.lock, size: 20, color: T.skyDeep),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -293,12 +588,17 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
               _poseCtrl,
               _armedCtrl,
               _pointerReturnCtrl,
+              _pointerNotifier,
+              _gyroNotifier,
             ]),
-            builder: (context, _) {
+            child: staticInterior,
+            builder: (context, cachedInterior) {
               final hasCustomPose = widget.cameraPose != null || _poseCtrl.isAnimating;
               final pose = _currentPose();
               final armedT = _curveSmooth.transform(_armedCtrl.value);
               final returning = _pointerReturnCtrl.isAnimating && !_pointerActive;
+              final pointerVal = _pointerNotifier.value;
+              final gyroVal = _gyroNotifier.value;
               final springPointer = returning
                   ? Offset.lerp(
                       _releasePointer,
@@ -322,7 +622,7 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
                 rxDeg = -tiltY * 12.0;
                 ryDeg = tiltX * 15.0;
               } else if (_pointerActive || returning) {
-                final p = _pointerActive ? _pointer : springPointer;
+                final p = _pointerActive ? pointerVal : springPointer;
                 tiltX = p.dx;
                 tiltY = p.dy;
                 rxDeg = -tiltY * 12.0;
@@ -337,8 +637,8 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
                 tiltX = -pose.rotateY / 35.0;
                 tiltY = pose.rotateX / 35.0;
               } else if (widget.gyro) {
-                tiltX = _gyroTilt.dx;
-                tiltY = _gyroTilt.dy;
+                tiltX = gyroVal.dx;
+                tiltY = gyroVal.dy;
                 rxDeg = -tiltY * 12.0;
                 ryDeg = tiltX * 15.0;
               } else if (widget.floating) {
@@ -414,316 +714,29 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                          // Dynamic specular holographic sweep
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: RadialGradient(
-                                center: Alignment(sheenX, sheenY),
-                                radius: 1.05,
-                                colors: [
-                                  activeWave
-                                      ? (isHardware
-                                          ? const Color(0x2EF5D061)
-                                          : T.op(T.tealMint, .22))
-                                      : const Color.fromRGBO(186, 230, 253, .14),
-                                  Colors.transparent,
-                                ],
-                              ),
-                            ),
-                          ),
-                          // Diagonal brushed anodized sheen
-                          const Opacity(
-                            opacity: 0.35,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment(-0.9, -0.7),
-                                  end: Alignment(0.9, 0.7),
-                                  colors: [
-                                    Colors.transparent,
-                                    Color.fromRGBO(255, 255, 255, .06),
-                                    Color.fromRGBO(56, 189, 248, .06),
-                                    Colors.transparent,
-                                  ],
-                                  stops: [0.2, 0.46, 0.52, 0.72],
-                                ),
-                              ),
-                            ),
-                          ),
-                          // Geometric NFC antenna watermark circles
-                          Positioned(
-                            right: widget.compact ? -20 : -32,
-                            bottom: widget.compact ? -28 : -40,
-                            child: Container(
-                              width: widget.compact ? 112 : 176,
-                              height: widget.compact ? 112 : 176,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(color: const Color.fromRGBO(125, 211, 252, .06)),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            right: widget.compact ? -4 : -8,
-                            bottom: widget.compact ? -12 : -16,
-                            child: Container(
-                              width: widget.compact ? 80 : 128,
-                              height: widget.compact ? 80 : 128,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(color: const Color.fromRGBO(94, 234, 212, .07)),
-                              ),
-                            ),
-                          ),
-                          // Curved glass top-bevel highlight
-                          const DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  Color.fromRGBO(255, 255, 255, .10),
-                                  Color.fromRGBO(255, 255, 255, .025),
-                                  Colors.transparent,
-                                ],
-                                stops: [0.0, 0.12, 0.28],
-                              ),
-                            ),
-                          ),
-                          // Top 1px specular rim
-                          Positioned(
-                            left: 32,
-                            right: 32,
-                            top: 0,
-                            height: 1,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors: [
-                                    Colors.transparent,
-                                    activeWave
-                                        ? (isHardware
-                                            ? const Color(0x99FDE68A)
-                                            : T.op(T.tealLight, .65))
-                                        : T.white(.35),
-                                    Colors.transparent,
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-
-                          // Card Interior Content
-                          Padding(
-                            padding: EdgeInsets.all(pad),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                // Top Row: @handle + badge + NFC logo
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            widget.handle,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: T.text(
-                                              widget.compact ? 14 : 17,
-                                              w: T.w700,
-                                              color: Colors.white,
-                                              ls: -0.34,
-                                              height: 1.05,
-                                            ),
-                                          ),
-                                          if (widget.badge != null) ...[
-                                            const SizedBox(height: 6),
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                                              decoration: BoxDecoration(
-                                                borderRadius: BorderRadius.circular(999),
-                                                color: widget.armed
-                                                    ? T.op(T.tealBright, .25)
-                                                    : T.white(.10),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  if (widget.armed) ...[
-                                                    Container(
-                                                      width: 6,
-                                                      height: 6,
-                                                      decoration: const BoxDecoration(
-                                                        shape: BoxShape.circle,
-                                                        color: T.tealMint,
-                                                      ),
-                                                    ),
-                                                    const SizedBox(width: 6),
-                                                  ],
-                                                  Flexible(
-                                                    child: Text(
-                                                      widget.badge!,
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: T.mono(
-                                                        8.5,
-                                                        w: T.w700,
-                                                        color: widget.armed ? T.tealLight : const Color(0xD9BAE6FD),
-                                                        ls: 0.7,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    TapatanLogo(
-                                      size: TapatanLogoSize.xs,
-                                      color: Colors.white,
-                                      withWaves: true,
-                                      wavesActive: activeWave,
-                                    ),
-                                  ],
-                                ),
-
-                                // Middle Row: 2x3 Interactive 6-Pad EMV Smart-Card Chip + Armed Telemetry
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    _SixPadEmvChip(
-                                      compact: widget.compact,
-                                      forgedPads: widget.forgedPads,
-                                      litPads: widget.litPads,
-                                      hardwareInteraction: isHardware,
-                                      chipError: widget.chipError,
-                                      scanPulseProgress: widget.scanPulseProgress,
-                                    ),
-                                    if (widget.armed && !widget.compact)
-                                      Column(
-                                        crossAxisAlignment: CrossAxisAlignment.end,
-                                        children: [
-                                          Text(
-                                            'READY TO TAP',
-                                            style: T.mono(8.5, w: T.w700, color: T.tealLight, ls: 1.2),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            'ISO 14443-4',
-                                            style: T.mono(9.5, color: T.white(.60)),
-                                          ),
-                                        ],
-                                      ),
-                                  ],
-                                ),
-
-                                // Bottom Row: Optional PAN/holder or spacer
-                                if (widget.cardNumber != null || widget.holder != null)
-                                  Row(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            if (widget.cardNumber != null)
-                                              Text(
-                                                widget.cardNumber!,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: T.mono(
-                                                  widget.compact ? 10.5 : 12,
-                                                  color: T.white(.75),
-                                                  ls: 1.5,
-                                                ),
-                                              ),
-                                            if (widget.holder != null) ...[
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                widget.holder!,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: T.text(9.5, w: T.w600, color: T.white(.50), ls: 0.8),
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        'JCOP4',
-                                        style: T.mono(8, w: T.w600, color: const Color(0xA67DD3FC), ls: 1.2),
-                                      ),
-                                    ],
-                                  )
-                                else
-                                  const SizedBox(height: 8),
+                        // Dynamic specular holographic sweep
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: RadialGradient(
+                              center: Alignment(sheenX, sheenY),
+                              radius: 1.05,
+                              colors: [
+                                activeWave
+                                    ? (isHardware
+                                        ? const Color(0x2EF5D061)
+                                        : T.op(T.tealMint, .22))
+                                    : const Color.fromRGBO(186, 230, 253, .14),
+                                Colors.transparent,
                               ],
                             ),
                           ),
-
-                          // In-Card Scan Beam / Completion Sheen (locked inside card 3D transform)
-                          if (widget.scanBeamProgress != null || widget.scanSuccess)
-                            Positioned.fill(
-                              child: IgnorePointer(
-                                child: CustomPaint(
-                                  painter: _TapatScanOverlayPainter(
-                                    beamProgress: widget.scanBeamProgress ?? 0.0,
-                                    hardwareInteraction: isHardware,
-                                    scanSuccess: widget.scanSuccess,
-                                  ),
-                                ),
-                              ),
-                            ),
-
-                          // Frozen Sky Frost Overlay
-                          if (widget.frozen)
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(radius),
-                              child: BackdropFilter(
-                                filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-                                child: Container(
-                                  decoration: const BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [
-                                        Color(0x73FFFFFF),
-                                        Color(0x30BAE6FD),
-                                        Color(0x66FFFFFF),
-                                      ],
-                                    ),
-                                  ),
-                                  child: Center(
-                                    child: Container(
-                                      width: 48,
-                                      height: 48,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: T.white(.88),
-                                        boxShadow: T.pillShadow,
-                                      ),
-                                      child: const Icon(LucideIcons.lock, size: 20, color: T.skyDeep),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
+                        ),
+                        if (cachedInterior != null) cachedInterior,
+                      ],
                     ),
                   ),
-                );
+                ),
+              );
 
               if (widget.heroTag != null) {
                 cardSurface = Hero(
@@ -747,57 +760,33 @@ class _TapatCard3DState extends State<TapatCard3D> with TickerProviderStateMixin
 }
 
 class _TapatScanOverlayPainter extends CustomPainter {
-  final double beamProgress;
   final bool hardwareInteraction;
   final bool scanSuccess;
 
   _TapatScanOverlayPainter({
-    required this.beamProgress,
     required this.hardwareInteraction,
     required this.scanSuccess,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (scanSuccess) {
-      final accent = hardwareInteraction ? const Color(0xFFF5D061) : T.tealMint;
-      final sheen = Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            accent.withValues(alpha: 0.22),
-            Colors.transparent,
-            T.tealMint.withValues(alpha: 0.14),
-          ],
-        ).createShader(Offset.zero & size);
-      canvas.drawRect(Offset.zero & size, sheen);
-      return;
-    }
-
-    final sweep = -0.35 + beamProgress * 1.7;
-    final beamAccent = hardwareInteraction ? const Color(0xFFFDE68A) : T.skyLight;
-    final beamCore = hardwareInteraction ? const Color(0xFFF5D061) : T.tealMint;
-    final beamPaint = Paint()
+    if (!scanSuccess) return;
+    final accent = hardwareInteraction ? const Color(0xFFF5D061) : T.tealMint;
+    final sheen = Paint()
       ..shader = LinearGradient(
-        begin: Alignment(sweep - 0.35, -0.8),
-        end: Alignment(sweep + 0.35, 0.8),
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
         colors: [
+          accent.withValues(alpha: 0.22),
           Colors.transparent,
-          beamAccent.withValues(alpha: 0.08),
-          beamCore.withValues(alpha: 0.24),
-          Colors.white.withValues(alpha: 0.18),
-          beamAccent.withValues(alpha: 0.08),
-          Colors.transparent,
+          T.tealMint.withValues(alpha: 0.14),
         ],
-        stops: const [0.0, 0.28, 0.46, 0.50, 0.62, 1.0],
       ).createShader(Offset.zero & size);
-    canvas.drawRect(Offset.zero & size, beamPaint);
+    canvas.drawRect(Offset.zero & size, sheen);
   }
 
   @override
   bool shouldRepaint(_TapatScanOverlayPainter old) =>
-      old.beamProgress != beamProgress ||
       old.hardwareInteraction != hardwareInteraction ||
       old.scanSuccess != scanSuccess;
 }

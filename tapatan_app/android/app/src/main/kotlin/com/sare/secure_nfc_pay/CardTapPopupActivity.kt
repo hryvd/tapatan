@@ -1,5 +1,6 @@
 package com.sare.secure_nfc_pay
 
+import android.app.Activity
 import android.content.Intent
 import android.nfc.NfcAdapter
 import android.nfc.Tag
@@ -53,6 +54,13 @@ class CardTapPopupActivity : FlutterActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (TapatanNfcContext.shouldSuppressPopup()) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            super.onCreate(savedInstanceState)
+            disableWindowTransition(isOpen = true)
+            finishAndRemoveTaskSafe()
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -63,14 +71,32 @@ class CardTapPopupActivity : FlutterActivity() {
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
         )
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         super.onCreate(savedInstanceState)
+        TapatanNfcContext.enableHighRefreshRate(this)
+        TapatanNfcContext.registerPopup(this)
+        disableWindowTransition(isOpen = true)
         dispatchTapIntent(intent, notifyFlutter = false)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (TapatanNfcContext.shouldSuppressPopup()) {
+            finishAndRemoveTaskSafe()
+            return
+        }
+        disableWindowTransition(isOpen = true)
         setIntent(intent)
         dispatchTapIntent(intent, notifyFlutter = true)
+    }
+
+    override fun onDestroy() {
+        TapatanNfcContext.unregisterPopup(this)
+        super.onDestroy()
+    }
+
+    fun dismissQuietly() {
+        finishAndRemoveTaskSafe()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -92,6 +118,7 @@ class CardTapPopupActivity : FlutterActivity() {
                         finishAndRemoveTaskSafe()
                     }
                     "openMainApp" -> {
+                        TapatanNfcContext.unregisterPopup(this)
                         val launch = Intent(this, MainActivity::class.java).apply {
                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -107,12 +134,31 @@ class CardTapPopupActivity : FlutterActivity() {
         }
     }
 
+    override fun finish() {
+        super.finish()
+        disableWindowTransition(isOpen = false)
+    }
+
+    private fun disableWindowTransition(isOpen: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(
+                if (isOpen) Activity.OVERRIDE_TRANSITION_OPEN else Activity.OVERRIDE_TRANSITION_CLOSE,
+                R.anim.popup_no_anim,
+                R.anim.popup_no_anim,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(R.anim.popup_no_anim, R.anim.popup_no_anim)
+        }
+    }
+
     private fun finishAndRemoveTaskSafe() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             finishAndRemoveTask()
         } else {
             finish()
         }
+        disableWindowTransition(isOpen = false)
     }
 
     private fun dispatchTapIntent(intent: Intent?, notifyFlutter: Boolean) {

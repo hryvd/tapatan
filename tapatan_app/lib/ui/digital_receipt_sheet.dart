@@ -120,8 +120,8 @@ Future<void> showDigitalReceiptSheet(
                     const SizedBox(height: 8),
                     _ReceiptRow(label: 'BIR TIN', value: receipt.tin, mono: true),
                   ],
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 10),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
                     child: Divider(height: 1, thickness: 1, color: T.divider),
                   ),
                   if (receipt.isVatable) ...[

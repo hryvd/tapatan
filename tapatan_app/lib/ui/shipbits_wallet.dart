@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 
+import '../utils/lucide_icons.dart';
 import 'shipbits_icons.dart';
 import 'tokens.dart';
 
@@ -13,6 +16,92 @@ enum WalletLeatherFinish {
   brown,
   blue,
   tan,
+}
+
+/// Sync state driven by hardware card writes/reads so Cards page animates cleanly.
+enum WalletSyncAnim {
+  idle,
+  syncing,
+  success,
+  failed,
+}
+
+/// Preview base tint used by Profile -> Personalization wallet finish swatches.
+Color walletFinishPreviewColor(WalletLeatherFinish f) => switch (f) {
+      WalletLeatherFinish.ocean => const Color(0xFF14B8A6),
+      WalletLeatherFinish.obsidian => const Color(0xFF94A3B8),
+      WalletLeatherFinish.brown => const Color(0xFFB8896A),
+      WalletLeatherFinish.blue => const Color(0xFF60A5FA),
+      WalletLeatherFinish.tan => const Color(0xFFD9AE73),
+    };
+
+/// Multi-stop preview gradient matching the frosted wallet finish (with Ocean
+/// matching the primary Activate button gradient).
+LinearGradient walletFinishPreviewGradient(WalletLeatherFinish f) => switch (f) {
+      WalletLeatherFinish.ocean => const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [T.teal, T.sky],
+        ),
+      WalletLeatherFinish.obsidian => const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFCBD5E1), Color(0xFF64748B)],
+        ),
+      WalletLeatherFinish.brown => const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFD6B49B), Color(0xFF9C7254)],
+        ),
+      WalletLeatherFinish.blue => const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF93C5FD), Color(0xFF38BDF8)],
+        ),
+      WalletLeatherFinish.tan => const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFF3DEC0), Color(0xFFC89B5B)],
+        ),
+    };
+
+/// Adaptive high-contrast foreground colors computed against the blurred card +
+/// translucent pocket surface so wallet balance stays crisp on any finish/theme.
+class WalletPocketPalette {
+  final Color primary;
+  final Color label;
+  final Color subtitle;
+  final Color armedAccent;
+  final Color chevronFg;
+  final Color chevronBg;
+  final List<Shadow> textShadows;
+
+  const WalletPocketPalette({
+    required this.primary,
+    required this.label,
+    required this.subtitle,
+    required this.armedAccent,
+    required this.chevronFg,
+    required this.chevronBg,
+    required this.textShadows,
+  });
+}
+
+WalletPocketPalette walletPocketPaletteFor(
+  WalletLeatherFinish finish, {
+  required bool isDark,
+  Color? tuckedCardBaseColor,
+  bool cardTuckedBehind = true,
+}) {
+  return const WalletPocketPalette(
+    primary: Colors.white,
+    label: Colors.white,
+    subtitle: Colors.white,
+    armedAccent: Colors.white,
+    chevronFg: Colors.white,
+    chevronBg: Colors.transparent,
+    textShadows: [],
+  );
 }
 
 class ShipbitsWalletItem {
@@ -29,9 +118,10 @@ class ShipbitsWalletItem {
   });
 }
 
-/// Interactive frosted MagSafe sleeve wallet shared across Home (single large
-/// hero card) and Cards (smooth shrink-into-orbit multi-card wheel) with real
-/// blurred translucent glass pocket overlay.
+/// Interactive light-frosted translucent MagSafe sleeve wallet shared across
+/// Home and Cards. The focused center card sits large in the middle while
+/// sibling cards scale down cleanly beside it. Tapping the translucent wallet
+/// pocket expands it smoothly into a 2-column multi-row view of all cards.
 class ShipbitsWallet extends StatefulWidget {
   final List<ShipbitsWalletItem> cards;
   final int selectedIndex;
@@ -47,6 +137,16 @@ class ShipbitsWallet extends StatefulWidget {
   final bool showLeatherPicker;
   final bool singleCardHero;
   final bool animateFromHero;
+  final bool enableTapToOpen;
+  final bool enlargeFocusCard;
+  final bool tuckCardDeep;
+  final bool cardPulledOut;
+  final bool flipped;
+  final WidgetBuilder? selectedBackBuilder;
+  final VoidCallback? onHoldSelected;
+  final WalletSyncAnim syncAnim;
+  final int syncAnimNonce;
+  final Color? tuckedCardBaseColor;
 
   const ShipbitsWallet({
     super.key,
@@ -61,9 +161,19 @@ class ShipbitsWallet extends StatefulWidget {
     this.armed = false,
     this.pocketOverlay,
     this.footerLeading,
-    this.showLeatherPicker = true,
+    this.showLeatherPicker = false,
     this.singleCardHero = false,
     this.animateFromHero = false,
+    this.enableTapToOpen = true,
+    this.enlargeFocusCard = false,
+    this.tuckCardDeep = false,
+    this.cardPulledOut = false,
+    this.flipped = false,
+    this.selectedBackBuilder,
+    this.onHoldSelected,
+    this.syncAnim = WalletSyncAnim.idle,
+    this.syncAnimNonce = 0,
+    this.tuckedCardBaseColor,
   });
 
   @override
@@ -76,19 +186,30 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
   late final AnimationController _wheelCtrl;
   late final AnimationController _liftCtrl;
   late final AnimationController _morphCtrl;
+  late final AnimationController _flipCtrl;
+  late final AnimationController _holdPullCtrl;
+  late final AnimationController _syncLoopCtrl;
+  late final AnimationController _syncResultCtrl;
+  late final AnimationController _blurRevealCtrl;
 
+  Animation<double>? _routeAnim;
+  bool _blurRevealScheduled = false;
+  Timer? _collapseBlurTimer;
   double _dragAccumDx = 0;
+  bool _isOpen = false;
+  bool _holdingSelected = false;
+  WalletSyncAnim _resultAnimType = WalletSyncAnim.idle;
 
   static const _wheelSpring = SpringDescription(
-    mass: 0.85,
-    stiffness: 320,
-    damping: 30,
+    mass: 0.78,
+    stiffness: 360,
+    damping: 32,
   );
 
   static const _liftSpring = SpringDescription(
-    mass: 0.9,
-    stiffness: 290,
-    damping: 26,
+    mass: 0.82,
+    stiffness: 310,
+    damping: 28,
   );
 
   WalletLeatherFinish get _effectiveLeather =>
@@ -108,9 +229,35 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
     );
     _morphCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 480),
+      duration: const Duration(milliseconds: 420),
       value: widget.animateFromHero ? 0.0 : 1.0,
     );
+    _flipCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+      value: widget.flipped ? 1.0 : 0.0,
+    );
+    _holdPullCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 500),
+      reverseDuration: const Duration(milliseconds: 260),
+    );
+    _syncLoopCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1300),
+    );
+    _syncResultCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 540),
+    );
+    _blurRevealCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+      value: 0.0,
+    );
+    if (widget.syncAnim == WalletSyncAnim.syncing) {
+      _syncLoopCtrl.repeat(reverse: true);
+    }
     if (widget.animateFromHero) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -121,6 +268,65 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
           _morphCtrl.forward(from: 0.0);
         }
       });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final routeAnim = ModalRoute.of(context)?.animation;
+    if (_routeAnim != routeAnim) {
+      _routeAnim?.removeStatusListener(_onRouteStatusChanged);
+      _routeAnim = routeAnim;
+      _routeAnim?.addStatusListener(_onRouteStatusChanged);
+    }
+    if (!_blurRevealScheduled) {
+      _blurRevealScheduled = true;
+      final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      if (reduce) {
+        _blurRevealCtrl.value = 1.0;
+      } else if (routeAnim != null &&
+          !routeAnim.isCompleted &&
+          routeAnim.value < 0.99) {
+        _blurRevealCtrl.value = 0.0;
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final curRoute = _routeAnim;
+          if (curRoute != null &&
+              !curRoute.isCompleted &&
+              curRoute.value < 0.99) {
+            return;
+          }
+          _startBlurReveal();
+        });
+      }
+    }
+  }
+
+  void _onRouteStatusChanged(AnimationStatus status) {
+    if (!mounted) return;
+    if (status == AnimationStatus.forward &&
+        (_routeAnim?.value ?? 0.0) < 0.99) {
+      if (_blurRevealCtrl.isAnimating || _blurRevealCtrl.value > 0.0) {
+        _blurRevealCtrl.stop();
+        _blurRevealCtrl.value = 0.0;
+      }
+      return;
+    }
+    if (status == AnimationStatus.completed &&
+        _blurRevealCtrl.status == AnimationStatus.dismissed) {
+      _startBlurReveal();
+    }
+  }
+
+  void _startBlurReveal() {
+    if (!mounted) return;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduce) {
+      _blurRevealCtrl.value = 1.0;
+    } else {
+      _blurRevealCtrl.forward(from: 0.0);
     }
   }
 
@@ -155,22 +361,81 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
     if (oldWidget.armed != widget.armed) {
       _drive(_liftCtrl, widget.armed ? 1.0 : 0.0, _liftSpring);
     }
-    if (!oldWidget.animateFromHero && widget.animateFromHero) {
+    if (oldWidget.flipped != widget.flipped) {
       final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
       if (reduce) {
-        _morphCtrl.value = 1.0;
+        _flipCtrl.value = widget.flipped ? 1.0 : 0.0;
+      } else if (widget.flipped) {
+        _flipCtrl.forward();
       } else {
-        _morphCtrl.forward(from: 0.0);
+        _flipCtrl.reverse();
+      }
+    }
+    if (oldWidget.syncAnim != widget.syncAnim ||
+        oldWidget.syncAnimNonce != widget.syncAnimNonce) {
+      final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      if (widget.syncAnim == WalletSyncAnim.syncing) {
+        _syncResultCtrl.stop();
+        _resultAnimType = WalletSyncAnim.idle;
+        if (!reduce && !_syncLoopCtrl.isAnimating) {
+          _syncLoopCtrl.repeat(reverse: true);
+        }
+      } else {
+        _syncLoopCtrl.stop();
+        _syncLoopCtrl.value = 0.0;
+        if (widget.syncAnim == WalletSyncAnim.success ||
+            widget.syncAnim == WalletSyncAnim.failed) {
+          _resultAnimType = widget.syncAnim;
+          if (reduce) {
+            _syncResultCtrl.value = 1.0;
+          } else {
+            _syncResultCtrl.forward(from: 0.0);
+          }
+        } else {
+          _resultAnimType = WalletSyncAnim.idle;
+        }
       }
     }
   }
 
   @override
   void dispose() {
+    _routeAnim?.removeStatusListener(_onRouteStatusChanged);
+    _collapseBlurTimer?.cancel();
     _wheelCtrl.dispose();
     _liftCtrl.dispose();
     _morphCtrl.dispose();
+    _flipCtrl.dispose();
+    _holdPullCtrl.dispose();
+    _syncLoopCtrl.dispose();
+    _syncResultCtrl.dispose();
+    _blurRevealCtrl.dispose();
     super.dispose();
+  }
+
+  void _onHoldStart(int idx, int safeSelected) {
+    if (widget.onHoldSelected == null || idx != safeSelected || _isOpen) return;
+    _holdingSelected = true;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduce) {
+      _holdPullCtrl.value = 1.0;
+    } else {
+      _holdPullCtrl.forward(from: 0.0);
+    }
+  }
+
+  void _onHoldComplete(int idx, int safeSelected) {
+    if (!_holdingSelected || idx != safeSelected) return;
+    _holdingSelected = false;
+    HapticFeedback.mediumImpact();
+    _holdPullCtrl.reverse();
+    widget.onHoldSelected?.call();
+  }
+
+  void _onHoldCancel() {
+    if (!_holdingSelected) return;
+    _holdingSelected = false;
+    _holdPullCtrl.reverse();
   }
 
   void _drive(
@@ -192,7 +457,7 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
     if (len == 0) return;
     final safeIdx = idx.clamp(0, len - 1);
     final currentIdx = widget.selectedIndex.clamp(0, len - 1);
-    if (safeIdx == currentIdx || widget.singleCardHero) {
+    if (safeIdx == currentIdx) {
       widget.onTapSelected?.call();
       return;
     }
@@ -203,14 +468,14 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
   }
 
   void _onHorizontalDragStart(DragStartDetails _) {
-    if (widget.cards.length <= 1 || widget.singleCardHero) return;
+    if (widget.cards.length <= 1 || _isOpen) return;
     _wheelCtrl.stop();
     _dragAccumDx = 0;
   }
 
   void _onHorizontalDragUpdate(DragUpdateDetails d, double availW) {
     final len = widget.cards.length;
-    if (len <= 1 || widget.singleCardHero) return;
+    if (len <= 1 || _isOpen) return;
     _dragAccumDx += d.delta.dx;
     final stepPx = math.max(96.0, availW * 0.42);
     var nextVal = _wheelCtrl.value - d.delta.dx / stepPx;
@@ -222,7 +487,7 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
 
   void _onHorizontalDragEnd(DragEndDetails d, double availW) {
     final len = widget.cards.length;
-    if (len <= 1 || widget.singleCardHero) return;
+    if (len <= 1 || _isOpen) return;
     final vx = d.velocity.pixelsPerSecond.dx;
     final curIdx = widget.selectedIndex.clamp(0, len - 1);
     int targetIdx;
@@ -261,57 +526,435 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
     return rel;
   }
 
+  void _toggleWalletOpen(bool open) {
+    if (!widget.enableTapToOpen) return;
+    _collapseBlurTimer?.cancel();
+    HapticFeedback.selectionClick();
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (!open && !reduce) {
+      _blurRevealCtrl.value = 0.0;
+      _collapseBlurTimer =
+          Timer(const Duration(milliseconds: 245), _startBlurReveal);
+    }
+    setState(() => _isOpen = open);
+  }
+
+  Widget _buildExpandedGrid(
+    List<ShipbitsWalletItem> cards,
+    int safeSelected,
+  ) {
+    final isDark = T.isDark;
+    final panelColors = _pocketGradientColors(_effectiveLeather, isDark);
+
+    return HeroMode(
+      key: const ValueKey('wallet-expanded-grid'),
+      enabled: false,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(
+            sigmaX: 20,
+            sigmaY: 20,
+            tileMode: TileMode.clamp,
+          ),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(28),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: panelColors,
+              ),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : Colors.white.withValues(alpha: 0.85),
+                width: 1.2,
+              ),
+              boxShadow: T.glassShadow,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    ShipbitsMonoIcon(
+                      name: MonoIconName.wallet,
+                      size: 16,
+                      active: widget.armed,
+                      primaryColor: isDark ? Colors.white : T.ink,
+                      accentColor: T.tealBright,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'All Cards (${cards.length})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: T.text(
+                          14,
+                          w: T.w800,
+                          color: isDark ? Colors.white : T.ink,
+                        ),
+                      ),
+                    ),
+                    Semantics(
+                      button: true,
+                      container: true,
+                      excludeSemantics: true,
+                      label: 'Collapse wallet',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _toggleWalletOpen(false),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.12)
+                                : Colors.white.withValues(alpha: 0.52),
+                          ),
+                          child: Icon(
+                            LucideIcons.chevronUp,
+                            size: 18,
+                            color: isDark ? Colors.white : T.ink,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: cards.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                    childAspectRatio: 1.586,
+                  ),
+                  itemBuilder: (context, i) {
+                    final item = cards[i];
+                    final isSel = i == safeSelected;
+                    return Semantics(
+                      button: true,
+                      container: true,
+                      excludeSemantics: true,
+                      selected: isSel,
+                      label: 'Pick ${item.label} ending in ${item.last4}',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          widget.onSelectCard(i);
+                          _toggleWalletOpen(false);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(15),
+                            border: isSel
+                                ? Border.all(color: T.tealBright, width: 2.0)
+                                : Border.all(
+                                    color: Colors.white.withValues(alpha: 0.32),
+                                    width: 1.0,
+                                  ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: isSel
+                                    ? T.op(T.teal, 0.24)
+                                    : const Color(0x1C0B1C2C),
+                                blurRadius: isSel ? 12 : 6,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(13.5),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                FittedBox(
+                                  fit: BoxFit.contain,
+                                  child: SizedBox(
+                                    width: 280,
+                                    height: 176.5,
+                                    child: item.builder(context),
+                                  ),
+                                ),
+                                if (isSel)
+                                  Positioned(
+                                    top: 6,
+                                    right: 6,
+                                    child: Container(
+                                      width: 18,
+                                      height: 18,
+                                      decoration: const BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: T.teal,
+                                      ),
+                                      child: const Icon(
+                                        LucideIcons.check,
+                                        size: 11,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final rawCards = widget.cards;
-    if (rawCards.isEmpty) {
+    final cards = widget.cards;
+    if (cards.isEmpty) {
       return const SizedBox.shrink();
     }
 
-    final rawSelected = widget.selectedIndex.clamp(0, rawCards.length - 1);
-    final cards = widget.singleCardHero
-        ? [rawCards[rawSelected]]
-        : rawCards;
-    final safeSelected = widget.singleCardHero ? 0 : rawSelected;
+    final safeSelected = widget.selectedIndex.clamp(0, cards.length - 1);
+    final isDark = T.isDark;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final availW =
             constraints.maxWidth.isFinite ? constraints.maxWidth : 340.0;
         final n = cards.length;
-        final isHeroSingle = widget.singleCardHero || n == 1;
 
-        final pocketW = isHeroSingle
-            ? math.min(324.0, availW * 0.98)
-            : math.min(314.0, availW * 0.96);
-        final pocketH = pocketW * 0.50;
-        final backW = pocketW * 0.97;
-        final backH = pocketW * 0.69;
+        final pocketW = widget.cardPulledOut
+            ? math.min(242.0, availW * 0.68)
+            : math.min(322.0, availW * 0.96);
+        final pocketH = widget.cardPulledOut
+            ? pocketW * 0.34
+            : pocketW * (widget.tuckCardDeep ? 0.44 : 0.42);
+        final backW = pocketW * (widget.cardPulledOut ? 0.94 : 0.96);
+        final backH = widget.cardPulledOut
+            ? pocketW * 0.44
+            : pocketW * (widget.tuckCardDeep ? 0.64 : 0.66);
 
-        final cardW = widget.singleCardHero
-            ? math.min(availW * 0.90, 304.0)
-            : (n == 1
-                ? math.min(availW * 0.86, 286.0)
-                : math.min(availW * 0.56, 186.0));
-        final cardH = cardW / 1.586;
+        // Focused center card sizing across the 3 modes:
+        // 1. Home (`enlargeFocusCard`): huge ~290px center focus card while siblings stay small
+        // 2. Cards pulled-out (`cardPulledOut`): crisp showcase card 100% outside a small sleeve
+        // 3. Default compact fallback
+        final centerCardW = widget.enlargeFocusCard
+            ? (n == 1
+                ? math.min(availW * 0.90, 304.0)
+                : math.min(availW * 0.85, 290.0))
+            : widget.cardPulledOut
+                ? math.min(availW * 0.74, 256.0)
+                : (n == 1
+                    ? math.min(availW * 0.86, 286.0)
+                    : math.min(availW * 0.64, 224.0));
+        final centerCardH = centerCardW / 1.586;
+        final sideScale = (widget.enlargeFocusCard || widget.cardPulledOut)
+            ? 0.46
+            : 0.62;
 
-        final maxFocusH = cardH * (n > 1 ? 1.12 : 1.0);
-        final stageH = math.max(
-          backH + 22.0,
-          pocketH * 0.68 + maxFocusH + (widget.armed ? 28.0 : 18.0),
+        final maxFocusH = centerCardH * (widget.armed ? 1.08 : 1.02);
+        final double focusedBaseBottom;
+        final double siblingBaseBottom;
+        final double stageH;
+        if (widget.cardPulledOut) {
+          focusedBaseBottom = pocketH + 14.0;
+          siblingBaseBottom = pocketH + 10.0;
+          stageH = pocketH + 14.0 + maxFocusH + 18.0;
+        } else if (widget.tuckCardDeep) {
+          // Tuck >55% of the resting center card inside the translucent sleeve,
+          // while lifting smoothly on activation and keeping side cards above edge.
+          focusedBaseBottom = pocketH - centerCardH * 0.56;
+          siblingBaseBottom = pocketH * 0.80;
+          stageH = math.max(
+            backH + 22.0,
+            focusedBaseBottom +
+                (widget.armed ? 44.0 : 0.0) +
+                maxFocusH +
+                16.0,
+          );
+        } else {
+          focusedBaseBottom = pocketH * 0.78 - 4.0;
+          siblingBaseBottom = pocketH * 0.78 - 4.0;
+          stageH = math.max(
+            backH + 22.0,
+            pocketH * 0.78 + maxFocusH + (widget.armed ? 22.0 : 14.0),
+          );
+        }
+
+        final stepAngle = widget.enlargeFocusCard
+            ? (n <= 1 ? 0.0 : (n == 2 ? 0.62 : (n == 3 ? 0.60 : 0.58)))
+            : widget.cardPulledOut
+                ? (n <= 1 ? 0.0 : (n == 2 ? 0.60 : 0.56))
+                : (n <= 1
+                    ? 0.0
+                    : (n == 2
+                        ? 0.62
+                        : (n == 3
+                            ? 0.58
+                            : (1.56 / math.min(n, 5)).clamp(0.40, 0.50))));
+        final arcRadiusX = widget.enlargeFocusCard
+            ? math.min(availW * 0.82, 276.0)
+            : widget.cardPulledOut
+                ? math.min(availW * 0.76, 250.0)
+                : math.min(availW * 0.68, 228.0);
+        final arcDropY = math.min(availW * 0.055, 16.0);
+
+        // Pre-build heavy static card children once outside the 120Hz frame builder
+        final cachedCardFaces = <Widget>[
+          for (var i = 0; i < n; i++)
+            RepaintBoundary(
+              child: FittedBox(
+                fit: BoxFit.contain,
+                child: SizedBox(
+                  width: 280,
+                  height: 176.5,
+                  child: cards[i].builder(context),
+                ),
+              ),
+            ),
+        ];
+        final Widget? cachedSelectedBack = widget.selectedBackBuilder != null
+            ? RepaintBoundary(
+                child: FittedBox(
+                  fit: BoxFit.contain,
+                  child: SizedBox(
+                    width: 280,
+                    height: 176.5,
+                    child: widget.selectedBackBuilder!(context),
+                  ),
+                ),
+              )
+            : null;
+        final cachedBackplate = RepaintBoundary(
+          child: SizedBox(
+            width: backW,
+            height: backH,
+            child: CustomPaint(
+              isComplex: true,
+              painter: _ShipbitsLeatherPainter(
+                front: false,
+                finish: _effectiveLeather,
+                isDark: isDark,
+              ),
+            ),
+          ),
+        );
+        final pocketPalette = walletPocketPaletteFor(
+          _effectiveLeather,
+          isDark: isDark,
+          tuckedCardBaseColor: widget.tuckedCardBaseColor,
+          cardTuckedBehind: !widget.cardPulledOut,
+        );
+        final cachedFrontPocket = SizedBox(
+          width: pocketW,
+          height: pocketH,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              IgnorePointer(
+                child: CustomPaint(
+                  painter: _MagSafeShadowPainter(),
+                ),
+              ),
+              ClipPath(
+                clipper: const _MagSafePocketClipper(),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.enableTapToOpen
+                      ? () => _toggleWalletOpen(true)
+                      : null,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      IgnorePointer(
+                        child: AnimatedBuilder(
+                          animation: _blurRevealCtrl,
+                          builder: (_, _) {
+                            final blurT = Curves.easeOutCubic.transform(
+                              _blurRevealCtrl.value.clamp(0.0, 1.0),
+                            );
+                            final sigma = 14.0 * blurT;
+                            final surface = RepaintBoundary(
+                              child: CustomPaint(
+                                isComplex: true,
+                                painter: _ShipbitsLeatherPainter(
+                                  front: true,
+                                  finish: _effectiveLeather,
+                                  isDark: isDark,
+                                  frostVeilBoost: 1.0 - blurT,
+                                ),
+                              ),
+                            );
+                            if (sigma < 0.15) return surface;
+                            return BackdropFilter(
+                              filter: ImageFilter.blur(
+                                sigmaX: sigma,
+                                sigmaY: sigma,
+                                tileMode: TileMode.clamp,
+                              ),
+                              child: surface,
+                            );
+                          },
+                        ),
+                      ),
+                      if (widget.enableTapToOpen)
+                        Align(
+                          alignment: Alignment(
+                            0,
+                            widget.cardPulledOut ? -0.78 : -0.72,
+                          ),
+                          child: Semantics(
+                            button: true,
+                            container: true,
+                            excludeSemantics: true,
+                            label: 'Expand wallet',
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: pocketPalette.chevronBg,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Icon(
+                                LucideIcons.chevronDown,
+                                size: 13,
+                                color: pocketPalette.chevronFg,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (widget.pocketOverlay != null)
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            widget.cardPulledOut ? 14 : 20,
+                            widget.cardPulledOut ? 16 : 22,
+                            widget.cardPulledOut ? 14 : 20,
+                            widget.cardPulledOut ? 8 : 12,
+                          ),
+                          child: widget.pocketOverlay!,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         );
 
-        final stepAngle = n <= 1
-            ? 0.0
-            : (n == 2
-                ? 0.58
-                : (n == 3
-                    ? 0.54
-                    : (1.56 / math.min(n, 5)).clamp(0.38, 0.46)));
-        final arcRadiusX = math.min(availW * 0.58, 200.0);
-        final arcDropY = math.min(availW * 0.22, 68.0);
-
-        return Column(
+        final sleeveWidget = Column(
+          key: const ValueKey('wallet-closed-sleeve'),
           mainAxisSize: MainAxisSize.min,
           children: [
             GestureDetector(
@@ -323,19 +966,43 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                 width: availW,
                 height: stageH,
                 child: AnimatedBuilder(
-                  animation:
-                      Listenable.merge([_wheelCtrl, _liftCtrl, _morphCtrl]),
+                  animation: Listenable.merge([
+                    _wheelCtrl,
+                    _liftCtrl,
+                    _morphCtrl,
+                    _flipCtrl,
+                    _holdPullCtrl,
+                    _syncLoopCtrl,
+                    _syncResultCtrl,
+                  ]),
                   builder: (context, _) {
-                    final wheelPos =
-                        widget.singleCardHero ? 0.0 : _wheelCtrl.value;
+                    final wheelPos = _wheelCtrl.value;
                     final liftT = _liftCtrl.value.clamp(0.0, 1.15);
-                    final morphRaw =
-                        const Cubic(0.22, 1.0, 0.36, 1.0).transform(
+                    final morphT = const Cubic(0.16, 1.0, 0.3, 1.0).transform(
                       _morphCtrl.value.clamp(0.0, 1.0),
                     );
-                    final isShrinkToOrbit =
-                        !widget.singleCardHero && n > 1 && widget.animateFromHero;
-                    final morphT = isShrinkToOrbit ? morphRaw : 1.0;
+                    final flipT = const Cubic(0.16, 1.0, 0.3, 1.0).transform(
+                      _flipCtrl.value.clamp(0.0, 1.0),
+                    );
+                    final holdPullT = Curves.easeOutCubic.transform(
+                      _holdPullCtrl.value.clamp(0.0, 1.0),
+                    );
+                    final syncBreathDy = widget.syncAnim == WalletSyncAnim.syncing
+                        ? -math.sin(_syncLoopCtrl.value * math.pi) * 4.5
+                        : 0.0;
+                    final sr = _syncResultCtrl.value.clamp(0.0, 1.0);
+                    final successLiftDy = _resultAnimType == WalletSyncAnim.success
+                        ? -14.0 * math.sin(sr * math.pi)
+                        : 0.0;
+                    final successScale = _resultAnimType == WalletSyncAnim.success
+                        ? 1.0 + 0.038 * math.sin(sr * math.pi)
+                        : 1.0;
+                    final failShakeDx = _resultAnimType == WalletSyncAnim.failed
+                        ? math.sin(sr * math.pi * 4.0) * 11.0 * (1.0 - sr)
+                        : 0.0;
+                    final failRotZ = _resultAnimType == WalletSyncAnim.failed
+                        ? math.sin(sr * math.pi * 4.0) * 0.024 * (1.0 - sr)
+                        : 0.0;
 
                     final visibleEntries = <({
                       int index,
@@ -345,39 +1012,27 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                     for (var i = 0; i < n; i++) {
                       final rel = _relativeDelta(i, wheelPos, n);
                       final absRel = rel.abs();
-                      if (absRel <= 2.45) {
+                      if (absRel <= 2.35) {
                         visibleEntries.add(
                           (index: i, rel: rel, absRel: absRel),
                         );
                       }
                     }
 
-                    // Render furthest-around-the-arc cards first, active centered card last (on top)
+                    // Draw outer side cards first, active centered card last (on top)
                     visibleEntries.sort((a, b) => b.absRel.compareTo(a.absRel));
 
                     return Stack(
                       alignment: Alignment.bottomCenter,
                       clipBehavior: Clip.none,
                       children: [
-                        // 1. Backplate of frosted MagSafe sleeve (RepaintBoundary cached)
+                        // 1. Airy translucent frosted backplate of MagSafe sleeve
                         Positioned(
                           bottom: 4,
-                          child: RepaintBoundary(
-                            child: SizedBox(
-                              width: backW,
-                              height: backH,
-                              child: CustomPaint(
-                                isComplex: true,
-                                painter: _ShipbitsLeatherPainter(
-                                  front: false,
-                                  finish: _effectiveLeather,
-                                ),
-                              ),
-                            ),
-                          ),
+                          child: cachedBackplate,
                         ),
 
-                        // 2. Card(s) in single hero view or shrinking into circular multi-card orbit
+                        // 2. Active center card (large) + smaller sibling cards around it
                         for (final entry in visibleEntries)
                           Builder(builder: (_) {
                             final i = entry.index;
@@ -385,51 +1040,112 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                             final dist = entry.absRel;
                             final item = cards[i];
 
-                            final theta = rel * stepAngle * morphT;
-                            final dx = math.sin(theta) * arcRadiusX * morphT;
+                            final theta = rel * stepAngle;
+                            final dx = math.sin(theta) * arcRadiusX;
                             final circDrop =
-                                (1.0 - math.cos(theta)) * arcDropY * morphT;
-                            final rotZ = theta * 0.62;
-                            final focusFrac = (1.0 - dist).clamp(0.0, 1.0);
-                            final homeHeroRatio =
-                                (math.min(availW * 0.90, 304.0) / cardW)
-                                    .clamp(1.0, 1.48);
-                            final shrinkScale = isShrinkToOrbit
-                                ? lerpDouble(homeHeroRatio, 1.0, morphT)!
-                                : (widget.singleCardHero &&
-                                        widget.animateFromHero
-                                    ? lerpDouble(0.92, 1.0, morphRaw)!
-                                    : 1.0);
-                            final orbitScale = n > 1
-                                ? ((1.0 - dist * 0.14).clamp(0.68, 1.0) +
-                                    focusFrac * 0.08)
+                                (1.0 - math.cos(theta)) * arcDropY;
+                            final rotZ = theta * 0.44;
+                            final focusCurve = Curves.easeOutCubic.transform(
+                              (1.0 - dist.clamp(0.0, 1.0)),
+                            );
+                            final outerShrink = dist > 1.0
+                                ? (1.0 - (dist - 1.0) * 0.14).clamp(0.54, 1.0)
                                 : 1.0;
-                            final scale =
-                                focusFrac > 0.5 ? orbitScale * shrinkScale : orbitScale;
-                            final focusLift = focusFrac *
-                                (widget.singleCardHero
-                                    ? (16.0 + 18.0 * liftT)
-                                    : (12.0 + 18.0 * liftT));
-                            final bottom =
-                                (pocketH * 0.66 + focusLift - circDrop)
-                                    .clamp(pocketH * 0.28, stageH - 20.0);
-                            final baseOpacity = dist <= 1.55
-                                ? 1.0
-                                : (1.0 - (dist - 1.55) * 0.65).clamp(0.0, 1.0);
-                            final siblingFade = isShrinkToOrbit &&
-                                    i != safeSelected
-                                ? morphT.clamp(0.0, 1.0)
-                                : 1.0;
-                            final opacity = baseOpacity * siblingFade;
+                            final targetScale =
+                                lerpDouble(sideScale, 1.0, focusCurve)! *
+                                    outerShrink;
+                            final entranceScale =
+                                widget.animateFromHero
+                                    ? lerpDouble(0.95, 1.0, morphT)!
+                                    : 1.0;
                             final isCentered = i == safeSelected && dist < 0.35;
+                            final flipArc = isCentered
+                                ? math.sin(flipT * math.pi)
+                                : 0.0;
+                            final holdScale =
+                                isCentered ? (1.0 - 0.03 * holdPullT) : 1.0;
+                            final resultScale = isCentered ? successScale : 1.0;
+                            final scale = targetScale *
+                                entranceScale *
+                                holdScale *
+                                resultScale *
+                                (1.0 + 0.055 * flipArc);
+
+                            final double bottom;
+                            if (widget.cardPulledOut) {
+                              final baseB = lerpDouble(
+                                siblingBaseBottom,
+                                focusedBaseBottom,
+                                focusCurve,
+                              )!;
+                              final pullLift =
+                                  focusCurve * (widget.armed ? 10.0 * liftT : 0.0);
+                              bottom = (baseB + pullLift - circDrop)
+                                  .clamp(pocketH * 0.45, stageH);
+                            } else if (widget.tuckCardDeep) {
+                              final baseB = lerpDouble(
+                                siblingBaseBottom,
+                                focusedBaseBottom,
+                                focusCurve,
+                              )!;
+                              final activeLift = focusCurve * 44.0 * liftT;
+                              final holdPullDy = focusCurve * 34.0 * holdPullT;
+                              bottom = (baseB + activeLift - holdPullDy - circDrop)
+                                  .clamp(4.0, stageH);
+                            } else {
+                              final focusLift =
+                                  focusCurve * (-4.0 + 22.0 * liftT);
+                              bottom =
+                                  (pocketH * 0.78 + focusLift - circDrop)
+                                      .clamp(pocketH * 0.42, stageH - 20.0);
+                            }
+                            final extraDy = isCentered
+                                ? (syncBreathDy + successLiftDy)
+                                : 0.0;
+                            final extraDx = isCentered ? failShakeDx : 0.0;
+                            final extraRotZ = isCentered ? failRotZ : 0.0;
+
+                            final opacity = dist <= 1.5
+                                ? 1.0
+                                : (1.0 - (dist - 1.5) * 0.65).clamp(0.0, 1.0);
+
+                            Widget faceWidget = cachedCardFaces[i];
+                            if (isCentered &&
+                                cachedSelectedBack != null &&
+                                flipT > 0.001) {
+                              final rotY = flipT * math.pi;
+                              final showBack = math.cos(rotY) < 0;
+                              final flipMatrix = Matrix4.identity()
+                                ..setEntry(3, 2, 0.001)
+                                ..rotateY(rotY);
+                              faceWidget = Transform(
+                                alignment: Alignment.center,
+                                transform: flipMatrix,
+                                child: showBack
+                                    ? Transform(
+                                        alignment: Alignment.center,
+                                        transform: Matrix4.rotationY(math.pi),
+                                        child: cachedSelectedBack,
+                                      )
+                                    : faceWidget,
+                              );
+                            }
+
+                            final statusHalo = isCentered && sr > 0.02 && sr < 0.98
+                                ? (_resultAnimType == WalletSyncAnim.success
+                                    ? T.op(T.tealBright, 0.42 * math.sin(sr * math.pi))
+                                    : _resultAnimType == WalletSyncAnim.failed
+                                        ? T.op(T.red400, 0.45 * (1.0 - sr))
+                                        : null)
+                                : null;
 
                             return Positioned(
-                              bottom: bottom,
-                              left: (availW - cardW) / 2.0 + dx,
+                              bottom: bottom - extraDy,
+                              left: (availW - centerCardW) / 2.0 + dx + extraDx,
                               child: Opacity(
                                 opacity: opacity,
                                 child: Transform.rotate(
-                                  angle: rotZ,
+                                  angle: rotZ + extraRotZ,
                                   alignment: Alignment.bottomCenter,
                                   child: Transform.scale(
                                     scale: scale,
@@ -448,33 +1164,38 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                                           onDoubleTap: isCentered
                                               ? widget.onDoubleTapSelected
                                               : null,
-                                          child: RepaintBoundary(
-                                            child: Container(
-                                              width: cardW,
-                                              height: cardH,
-                                              decoration: BoxDecoration(
-                                                borderRadius:
-                                                    BorderRadius.circular(18),
-                                                boxShadow: [
-                                                  BoxShadow(
-                                                    color: isCentered
-                                                        ? T.op(T.teal, 0.22)
-                                                        : const Color(0x28091424),
-                                                    blurRadius:
-                                                        isCentered ? 18 : 10,
-                                                    offset: const Offset(0, 8),
-                                                  ),
-                                                ],
-                                              ),
-                                              child: FittedBox(
-                                                fit: BoxFit.contain,
-                                                child: SizedBox(
-                                                  width: 280,
-                                                  height: 176.5,
-                                                  child: item.builder(context),
+                                          onLongPressStart: widget.onHoldSelected != null && isCentered
+                                              ? (_) => _onHoldStart(i, safeSelected)
+                                              : null,
+                                          onLongPress: widget.onHoldSelected != null && isCentered
+                                              ? () => _onHoldComplete(i, safeSelected)
+                                              : null,
+                                          onLongPressCancel: _onHoldCancel,
+                                          child: Container(
+                                            width: centerCardW,
+                                            height: centerCardH,
+                                            decoration: BoxDecoration(
+                                              borderRadius:
+                                                  BorderRadius.circular(18),
+                                              border: statusHalo != null
+                                                  ? Border.all(
+                                                      color: statusHalo,
+                                                      width: 1.8,
+                                                    )
+                                                  : null,
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: statusHalo ??
+                                                      (isCentered
+                                                          ? T.op(T.teal, 0.24)
+                                                          : const Color(0x28091424)),
+                                                  blurRadius:
+                                                      isCentered ? 18 : 10,
+                                                  offset: const Offset(0, 8),
                                                 ),
-                                              ),
+                                              ],
                                             ),
+                                            child: faceWidget,
                                           ),
                                         ),
                                       ),
@@ -485,49 +1206,10 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                             );
                           }),
 
-                        // 3. Light frosted translucent blurred MagSafe front sleeve
+                        // 3. Light, truly translucent frosted MagSafe front sleeve
                         Positioned(
                           bottom: 0,
-                          child: SizedBox(
-                            width: pocketW,
-                            height: pocketH,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                IgnorePointer(
-                                  child: CustomPaint(
-                                    painter: _MagSafeShadowPainter(),
-                                  ),
-                                ),
-                                IgnorePointer(
-                                  child: ClipPath(
-                                    clipper: const _MagSafePocketClipper(),
-                                    child: BackdropFilter(
-                                      filter: ImageFilter.blur(
-                                        sigmaX: 20,
-                                        sigmaY: 20,
-                                      ),
-                                      child: RepaintBoundary(
-                                        child: CustomPaint(
-                                          isComplex: true,
-                                          painter: _ShipbitsLeatherPainter(
-                                            front: true,
-                                            finish: _effectiveLeather,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                if (widget.pocketOverlay != null)
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                        20, 26, 20, 14),
-                                    child: widget.pocketOverlay!,
-                                  ),
-                              ],
-                            ),
-                          ),
+                          child: cachedFrontPocket,
                         ),
                       ],
                     );
@@ -555,9 +1237,9 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(
-                                n > 1 && !widget.singleCardHero
-                                    ? 'Swipe or tap a card along the arc ($n)'
-                                    : 'Tap card to activate & pay',
+                                n > 1
+                                    ? 'Swipe a card · Tap wallet for all ($n)'
+                                    : 'Tap card to activate · Tap wallet for grid',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: T.text(11.5, w: T.w600, color: T.inkMuted),
@@ -590,7 +1272,7 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
                                 margin: const EdgeInsets.only(left: 5),
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: _finishBaseColor(f),
+                                  gradient: walletFinishPreviewGradient(f),
                                   border: Border.all(
                                     color: _effectiveLeather == f
                                         ? T.teal
@@ -616,18 +1298,145 @@ class _ShipbitsWalletState extends State<ShipbitsWallet>
             ],
           ],
         );
+
+        return AnimatedSize(
+          duration: const Duration(milliseconds: 300),
+          curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+          alignment: Alignment.topCenter,
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 240),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            child: _isOpen
+                ? _buildExpandedGrid(cards, safeSelected)
+                : sleeveWidget,
+          ),
+        );
       },
     );
   }
 }
 
-Color _finishBaseColor(WalletLeatherFinish f) => switch (f) {
-      WalletLeatherFinish.ocean => const Color(0xFFCDE9EE),
-      WalletLeatherFinish.obsidian => const Color(0xFFD6DEE8),
-      WalletLeatherFinish.brown => const Color(0xFFE5D4C6),
-      WalletLeatherFinish.blue => const Color(0xFFCCE1FA),
-      WalletLeatherFinish.tan => const Color(0xFFEEE1CA),
-    };
+List<Color> _pocketGradientColors(WalletLeatherFinish f, bool isDark) {
+  switch (f) {
+    case WalletLeatherFinish.ocean:
+      // Luminous translucent frosted teal -> sky gradient matching Activate button
+      return isDark
+          ? [
+              T.tealLight.withValues(alpha: 0.34),
+              T.teal.withValues(alpha: 0.40),
+              T.sky.withValues(alpha: 0.44),
+            ]
+          : [
+              const Color(0xFF7CF2DF).withValues(alpha: 0.42),
+              const Color(0xFF47DFCA).withValues(alpha: 0.44),
+              const Color(0xFF60C8FA).withValues(alpha: 0.48),
+            ];
+    case WalletLeatherFinish.obsidian:
+      return isDark
+          ? [
+              const Color(0xFF94A3B8).withValues(alpha: 0.28),
+              const Color(0xFF64748B).withValues(alpha: 0.34),
+              const Color(0xFF475569).withValues(alpha: 0.38),
+            ]
+          : [
+              const Color(0xFFF1F5F9).withValues(alpha: 0.56),
+              const Color(0xFFE2E8F0).withValues(alpha: 0.52),
+              const Color(0xFFCBD5E1).withValues(alpha: 0.56),
+            ];
+    case WalletLeatherFinish.brown:
+      return isDark
+          ? [
+              const Color(0xFFD6B49B).withValues(alpha: 0.28),
+              const Color(0xFFB8896A).withValues(alpha: 0.34),
+              const Color(0xFF9C7254).withValues(alpha: 0.38),
+            ]
+          : [
+              const Color(0xFFF5E6DA).withValues(alpha: 0.54),
+              const Color(0xFFE7CEBA).withValues(alpha: 0.50),
+              const Color(0xFFD8B89F).withValues(alpha: 0.54),
+            ];
+    case WalletLeatherFinish.blue:
+      return isDark
+          ? [
+              const Color(0xFF93C5FD).withValues(alpha: 0.28),
+              const Color(0xFF60A5FA).withValues(alpha: 0.34),
+              const Color(0xFF38BDF8).withValues(alpha: 0.38),
+            ]
+          : [
+              const Color(0xFFDBEAFE).withValues(alpha: 0.54),
+              const Color(0xFFBFDBFE).withValues(alpha: 0.50),
+              const Color(0xFF93C5FD).withValues(alpha: 0.54),
+            ];
+    case WalletLeatherFinish.tan:
+      return isDark
+          ? [
+              const Color(0xFFF3DEC0).withValues(alpha: 0.26),
+              const Color(0xFFE2C090).withValues(alpha: 0.32),
+              const Color(0xFFC89B5B).withValues(alpha: 0.36),
+            ]
+          : [
+              const Color(0xFFFAF0DF).withValues(alpha: 0.54),
+              const Color(0xFFF2DFC0).withValues(alpha: 0.50),
+              const Color(0xFFE6CBA0).withValues(alpha: 0.54),
+            ];
+  }
+}
+
+List<Color> _backplateGradientColors(WalletLeatherFinish f, bool isDark) {
+  switch (f) {
+    case WalletLeatherFinish.ocean:
+      return isDark
+          ? [
+              T.teal.withValues(alpha: 0.22),
+              T.sky.withValues(alpha: 0.28),
+            ]
+          : [
+              const Color(0xFFA7F3E8).withValues(alpha: 0.38),
+              const Color(0xFFBAE6FD).withValues(alpha: 0.42),
+            ];
+    case WalletLeatherFinish.obsidian:
+      return isDark
+          ? [
+              const Color(0xFF475569).withValues(alpha: 0.24),
+              const Color(0xFF334155).withValues(alpha: 0.30),
+            ]
+          : [
+              const Color(0xFFF8FAFC).withValues(alpha: 0.44),
+              const Color(0xFFCBD5E1).withValues(alpha: 0.44),
+            ];
+    case WalletLeatherFinish.brown:
+      return isDark
+          ? [
+              const Color(0xFF9C7254).withValues(alpha: 0.24),
+              const Color(0xFF7C563C).withValues(alpha: 0.30),
+            ]
+          : [
+              const Color(0xFFF5E6DA).withValues(alpha: 0.42),
+              const Color(0xFFD6B49B).withValues(alpha: 0.46),
+            ];
+    case WalletLeatherFinish.blue:
+      return isDark
+          ? [
+              const Color(0xFF38BDF8).withValues(alpha: 0.22),
+              const Color(0xFF2563EB).withValues(alpha: 0.28),
+            ]
+          : [
+              const Color(0xFFE0F2FE).withValues(alpha: 0.42),
+              const Color(0xFF93C5FD).withValues(alpha: 0.46),
+            ];
+    case WalletLeatherFinish.tan:
+      return isDark
+          ? [
+              const Color(0xFFC89B5B).withValues(alpha: 0.22),
+              const Color(0xFFA3793E).withValues(alpha: 0.28),
+            ]
+          : [
+              const Color(0xFFFEF3C7).withValues(alpha: 0.40),
+              const Color(0xFFE6CBA0).withValues(alpha: 0.46),
+            ];
+  }
+}
 
 class _MagSafePocketClipper extends CustomClipper<Path> {
   const _MagSafePocketClipper();
@@ -653,8 +1462,8 @@ class _MagSafeShadowPainter extends CustomPainter {
     canvas.scale(sx, sy);
     canvas.drawShadow(
       _ShipbitsLeatherPainter._cachedPocketPath,
-      const Color(0x280B2438),
-      14,
+      const Color(0x1E0B2438),
+      12,
       true,
     );
     canvas.restore();
@@ -667,26 +1476,22 @@ class _MagSafeShadowPainter extends CustomPainter {
 class _ShipbitsLeatherPainter extends CustomPainter {
   final bool front;
   final WalletLeatherFinish finish;
+  final bool isDark;
+  final double frostVeilBoost;
 
   _ShipbitsLeatherPainter({
     required this.front,
     required this.finish,
+    required this.isDark,
+    this.frostVeilBoost = 0.0,
   });
 
-  // Statically cached geometry & dashed seams avoid per-frame PathMetric allocations.
   static final Path _cachedBackPath = _buildBackPath();
   static final Path _cachedPocketPath = _buildPocketPath();
   static final Path _cachedBackSeamDashed =
       _prebuildDashedPath(_buildBackSeamPath(), 7.5, 6.0);
   static final Path _cachedPocketSeamDashed =
       _prebuildDashedPath(_buildPocketSeamPath(), 7.5, 6.0);
-
-  Color _tint(Color base, double lightPercent) {
-    if (lightPercent > 0) {
-      return Color.lerp(base, Colors.white, lightPercent.clamp(0.0, 1.0))!;
-    }
-    return Color.lerp(base, Colors.black, (-lightPercent).clamp(0.0, 1.0))!;
-  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -698,35 +1503,35 @@ class _ShipbitsLeatherPainter extends CustomPainter {
     canvas.save();
     canvas.scale(sx, sy);
 
-    final base = _finishBaseColor(finish);
     final outline = front ? _cachedPocketPath : _cachedBackPath;
     final dashedSeam = front ? _cachedPocketSeamDashed : _cachedBackSeamDashed;
+    final rawColors = front
+        ? _pocketGradientColors(finish, isDark)
+        : _backplateGradientColors(finish, isDark);
+    final colors = (front && frostVeilBoost > 0.001)
+        ? [
+            for (final c in rawColors)
+              c.withValues(
+                alpha: (c.a + 0.22 * frostVeilBoost).clamp(0.0, 0.84),
+              ),
+          ]
+        : rawColors;
 
     if (!front) {
-      canvas.drawShadow(outline, const Color(0x220B2438), 14, true);
+      canvas.drawShadow(outline, const Color(0x1A0B2438), 10, true);
     }
 
-    // Translucent light frosted Ceramic / MagSafe body so cards blur smoothly underneath
+    // Airy, genuinely translucent frosted glass surface so underlying cards blur cleanly
     final glassPaint = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: front
-            ? [
-                _tint(base, 0.56).withValues(alpha: 0.72),
-                base.withValues(alpha: 0.76),
-                _tint(base, -0.06).withValues(alpha: 0.80),
-              ]
-            : [
-                _tint(base, 0.48).withValues(alpha: 0.86),
-                base.withValues(alpha: 0.90),
-                _tint(base, -0.08).withValues(alpha: 0.92),
-              ],
-        stops: const [0.0, 0.52, 1.0],
+        colors: colors,
+        stops: front ? const [0.0, 0.50, 1.0] : const [0.0, 1.0],
       ).createShader(Rect.fromLTWH(0, 0, vw, vh));
     canvas.drawPath(outline, glassPaint);
 
-    // Subtle light specular top edge without harsh stroke
+    // Subtle specular glass highlight along the rim
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0
@@ -734,37 +1539,23 @@ class _ShipbitsLeatherPainter extends CustomPainter {
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: [
-          Colors.white.withValues(alpha: 0.84),
-          Colors.white.withValues(alpha: 0.28),
-          _tint(base, -0.22).withValues(alpha: 0.20),
+          Colors.white.withValues(alpha: isDark ? 0.36 : 0.88),
+          Colors.white.withValues(alpha: isDark ? 0.14 : 0.38),
+          Colors.white.withValues(alpha: isDark ? 0.08 : 0.20),
         ],
         stops: const [0.0, 0.45, 1.0],
       ).createShader(Rect.fromLTWH(0, 0, vw, vh));
     canvas.drawPath(outline, rimPaint);
 
-    // Whisper-subtle dashed MagSafe perimeter saddle stitch
+    // Whisper-subtle dashed perimeter stitch
     canvas.drawPath(
       dashedSeam,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.35
+        ..strokeWidth = 1.25
         ..strokeCap = StrokeCap.round
-        ..color = _tint(base, -0.24).withValues(alpha: 0.24),
+        ..color = Colors.white.withValues(alpha: isDark ? 0.18 : 0.36),
     );
-
-    // Faint embossed MagSafe alignment silhouette in lower-center of front sleeve
-    if (front) {
-      final ringPaint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..color = Colors.white.withValues(alpha: 0.34);
-      canvas.drawCircle(const Offset(227, 134), 34, ringPaint);
-      canvas.drawLine(
-        const Offset(227, 178),
-        const Offset(227, 198),
-        ringPaint..strokeCap = StrokeCap.round,
-      );
-    }
 
     canvas.restore();
   }
@@ -802,7 +1593,6 @@ class _ShipbitsLeatherPainter extends CustomPainter {
       ),
     );
 
-  /// Clean Apple MagSafe wallet sleeve contour with a gentle concave thumb-notch dip at top center.
   static Path _buildPocketPath() => Path()
     ..moveTo(6, 36)
     ..quadraticBezierTo(6, 8, 36, 8)
@@ -833,5 +1623,8 @@ class _ShipbitsLeatherPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ShipbitsLeatherPainter old) =>
-      old.front != front || old.finish != finish;
+      old.front != front ||
+      old.finish != finish ||
+      old.isDark != isDark ||
+      (old.frostVeilBoost - frostVeilBoost).abs() > 0.002;
 }

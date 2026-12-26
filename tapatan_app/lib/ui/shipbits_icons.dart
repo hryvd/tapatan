@@ -42,6 +42,7 @@ class ShipbitsMonoIcon extends StatefulWidget {
   final Color? primaryColor;
   final Color? accentColor;
   final bool animateOnActive;
+  final bool monochrome;
   final String? semanticLabel;
 
   const ShipbitsMonoIcon({
@@ -53,6 +54,7 @@ class ShipbitsMonoIcon extends StatefulWidget {
     this.primaryColor,
     this.accentColor,
     this.animateOnActive = true,
+    this.monochrome = false,
     this.semanticLabel,
   });
 
@@ -172,6 +174,7 @@ class _ShipbitsMonoIconState extends State<ShipbitsMonoIcon>
           progress: _ctrl.value,
           primary: primary,
           accent: accent,
+          monochrome: widget.monochrome,
         ),
       ),
     );
@@ -188,6 +191,7 @@ class _MonoIconPainter extends CustomPainter {
   final double progress;
   final Color primary;
   final Color accent;
+  final bool monochrome;
 
   static final Map<String, Path> _pathCache = {};
 
@@ -196,6 +200,7 @@ class _MonoIconPainter extends CustomPainter {
     required this.progress,
     required this.primary,
     required this.accent,
+    this.monochrome = false,
   });
 
   static double _clamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
@@ -223,6 +228,21 @@ class _MonoIconPainter extends CustomPainter {
     ..style = PaintingStyle.fill
     ..isAntiAlias = true
     ..color = opacity >= 1.0 ? color : color.withValues(alpha: color.a * opacity);
+
+  Paint _cutoutFill([double opacity = 1.0]) => Paint()
+    ..blendMode = BlendMode.clear
+    ..style = PaintingStyle.fill
+    ..isAntiAlias = true
+    ..color = Colors.black.withValues(alpha: opacity);
+
+  Paint _cutoutStroke(double strokeWidth) => Paint()
+    ..blendMode = BlendMode.clear
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = strokeWidth
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round
+    ..isAntiAlias = true
+    ..color = Colors.black;
 
   Paint _stroke(Color color, double strokeWidth, [double opacity = 1.0]) =>
       Paint()
@@ -314,10 +334,46 @@ class _MonoIconPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (monochrome) {
+      canvas.saveLayer(Offset.zero & size, Paint());
+    }
     canvas.save();
     canvas.scale(size.width / 24.0, size.height / 24.0);
     final t = progress >= 1.0 ? 0.0 : _clamp01(progress);
+    final effectiveAccent = monochrome ? primary : accent;
 
+    if (monochrome) {
+      switch (name) {
+        case MonoIconName.home:
+          _paintHomeMonochrome(canvas);
+          break;
+        case MonoIconName.wallet:
+          _paintWalletMonochrome(canvas);
+          break;
+        case MonoIconName.package:
+          _paintPackageMonochrome(canvas);
+          break;
+        case MonoIconName.layers:
+          _paintLayersMonochrome(canvas, t);
+          break;
+        case MonoIconName.user:
+          _paintUserMonochrome(canvas, t);
+          break;
+        default:
+          _paintWithColors(canvas, t, primary, effectiveAccent);
+          break;
+      }
+    } else {
+      _paintWithColors(canvas, t, primary, accent);
+    }
+
+    canvas.restore();
+    if (monochrome) {
+      canvas.restore();
+    }
+  }
+
+  void _paintWithColors(Canvas canvas, double t, Color pri, Color acc) {
     switch (name) {
       case MonoIconName.home:
         _paintHome(canvas, _clamp01(progress));
@@ -389,8 +445,155 @@ class _MonoIconPainter extends CustomPainter {
         _paintArchive(canvas, _cycleAmount(progress));
         break;
     }
+  }
 
+  void _paintHomeMonochrome(Canvas canvas) {
+    canvas.drawPath(
+      _svg(
+        'M4 10.1495C4 9.43777 4.37827 8.77964 4.99328 8.42137L10.915 4.97175C11.5312 4.61278 12.292 4.60909 12.9116 4.96209L18.9899 8.42462C19.6144 8.78035 20 9.44376 20 10.1624V17C20 18.1046 19.1046 19 18 19H6C4.89543 19 4 18.1046 4 17V10.1495Z',
+      ),
+      _fill(primary),
+    );
+    _matrix2D(
+      canvas,
+      -0.838671,
+      -0.544639,
+      -0.544639,
+      0.838671,
+      21.8411,
+      9.50193,
+      () => canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(0, 0, 12, 1.5),
+          const Radius.circular(0.75),
+        ),
+        _fill(primary),
+      ),
+    );
+    _matrix2D(
+      canvas,
+      0,
+      -1,
+      -1,
+      0,
+      18.6119,
+      8.5,
+      () => canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(0, 0, 4.5, 1.5),
+          const Radius.circular(0.75),
+        ),
+        _fill(primary),
+      ),
+    );
+    _rotateAt(
+      canvas,
+      -33,
+      2.14663,
+      9.50193,
+      () => canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(2.14663, 9.50193, 12, 1.5),
+          const Radius.circular(0.75),
+        ),
+        _fill(primary),
+      ),
+    );
+    // Clean door cutout so solid single-color home remains unmistakable
+    canvas.drawPath(
+      _svg(
+        'M9.55 13.15C9.55 11.7969 10.6469 10.7 12 10.7C13.3531 10.7 14.45 11.7969 14.45 13.15V19H9.55V13.15Z',
+      ),
+      _cutoutFill(),
+    );
+  }
+
+  void _paintWalletMonochrome(Canvas canvas) {
+    canvas.drawPath(
+      _svg(
+        'M3.15 7.25c.03-1.15.71-1.94 1.83-2.16l11.96-2.37c1.12-.22 2.16.66 2.16 1.8v5.26H3.15Z',
+      ),
+      _fill(primary),
+    );
+    canvas.drawPath(
+      _svg(
+        'M4.85 6.9h13.3a2.55 2.55 0 0 1 2.55 2.55v8.8a2.55 2.55 0 0 1-2.55 2.55H4.85a2.75 2.75 0 0 1-2.75-2.75v-8.4A2.75 2.75 0 0 1 4.85 6.9Z',
+      ),
+      _cutoutStroke(1.3),
+    );
+    canvas.drawPath(
+      _svg(
+        'M4.85 6.9h13.3a2.55 2.55 0 0 1 2.55 2.55v8.8a2.55 2.55 0 0 1-2.55 2.55H4.85a2.75 2.75 0 0 1-2.75-2.75v-8.4A2.75 2.75 0 0 1 4.85 6.9Z',
+      ),
+      _fill(primary),
+    );
+    canvas.drawPath(
+      _svg(
+        'M16.58 11.25h4.5c.48 0 .87.39.87.87v3.46c0 .48-.39.87-.87.87h-4.5a2.6 2.6 0 0 1 0-5.2Z',
+      ),
+      _fill(primary),
+    );
+    canvas.drawCircle(const Offset(17, 13.85), 1.05, _cutoutFill());
+  }
+
+  void _paintPackageMonochrome(Canvas canvas) {
+    canvas.drawPath(
+      _svg(
+        'm11.15 2.55-8.03 4.1a1.5 1.5 0 0 0-.82 1.34v8.35c0 .6.34 1.15.88 1.42l8.05 4.04c.49.24 1.07.24 1.56 0l8.03-4.04c.54-.27.88-.82.88-1.42V8a1.5 1.5 0 0 0-.82-1.34l-8.03-4.1a1.88 1.88 0 0 0-1.7 0Z',
+      ),
+      _fill(primary),
+    );
+    canvas.drawPath(_svg('m3.3 7.1 8.7 4.45 8.7-4.45'), _cutoutStroke(1.2));
+    canvas.drawPath(_svg('M12 11.55v9.8'), _cutoutStroke(1.2));
+    canvas.drawPath(
+      _svg('m14.52 3.4 2.72 1.39-9 4.59-2.72-1.39Z'),
+      _cutoutFill(),
+    );
+  }
+
+  void _paintLayersMonochrome(Canvas canvas, double t) {
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(11, 3, 2, 17),
+        const Radius.circular(1),
+      ),
+      _fill(primary),
+    );
+    canvas.drawPath(
+      _svg('M10 11L10 14L8.5 14C7.67157 14 7 13.3284 7 12.5C7 11.6716 7.67157 11 8.5 11L10 11Z'),
+      _fill(primary),
+    );
+    canvas.drawPath(
+      _svg('M10 15L10 18L4.5 18C3.67157 18 3 17.3284 3 16.5C3 15.6716 3.67157 15 4.5 15L10 15Z'),
+      _fill(primary),
+    );
+    canvas.drawPath(
+      _svg('M14 7L14 10L16.5 10C17.3284 10 18 9.32843 18 8.5C18 7.67157 17.3284 7 16.5 7L14 7Z'),
+      _fill(primary),
+    );
+    canvas.drawPath(
+      _svg('M14 11L14 14L20.5 14C21.3284 14 22 13.3284 22 12.5C22 11.6716 21.3284 11 20.5 11L14 11Z'),
+      _fill(primary),
+    );
+    canvas.drawPath(
+      _svg('M14 15L14 18L16.5 18C17.3284 18 18 17.3284 18 16.5C18 15.6716 17.3284 15 16.5 15L14 15Z'),
+      _fill(primary),
+    );
+    canvas.drawPath(
+      _svg('M10 7L10 10L5.5 10C4.67157 10 4 9.32843 4 8.5C4 7.67157 4.67157 7 5.5 7L10 7Z'),
+      _fill(primary),
+    );
+  }
+
+  void _paintUserMonochrome(Canvas canvas, double t) {
+    canvas.drawCircle(const Offset(12, 12), 10, _fill(primary));
+    canvas.save();
+    canvas.clipPath(
+      Path()..addOval(Rect.fromCircle(center: const Offset(12, 12), radius: 10)),
+    );
+    canvas.drawCircle(const Offset(12, 23.6), 8.2, _cutoutFill());
     canvas.restore();
+    canvas.drawCircle(const Offset(12, 10), 3.75, _cutoutFill());
   }
 
   void _paintHome(Canvas canvas, double p) {
@@ -1260,7 +1463,8 @@ class _MonoIconPainter extends CustomPainter {
       old.name != name ||
       old.progress != progress ||
       old.primary != primary ||
-      old.accent != accent;
+      old.accent != accent ||
+      old.monochrome != monochrome;
 }
 
 /// Minimal SVG `d` path parser supporting M/m, L/l, H/h, V/v, C/c, S/s, Q/q, A/a, Z/z.

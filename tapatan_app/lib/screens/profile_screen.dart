@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../providers/theme_provider.dart';
 import '../providers/user_provider.dart';
+import '../providers/wallet_cards_provider.dart';
 import '../services/account_backend_service.dart';
 import '../services/generational_features.dart';
 import '../services/nfc_service.dart';
@@ -10,6 +12,7 @@ import '../ui/card_nfc_scanner.dart';
 import '../ui/chip_wallet_sheet.dart';
 import '../ui/motion.dart';
 import '../ui/shipbits_icons.dart';
+import '../ui/shipbits_wallet.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import '../utils/error_messages.dart';
@@ -149,6 +152,224 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  String _finishLabel(WalletLeatherFinish f) => switch (f) {
+        WalletLeatherFinish.ocean => 'Ocean',
+        WalletLeatherFinish.obsidian => 'Obsidian',
+        WalletLeatherFinish.brown => 'Espresso',
+        WalletLeatherFinish.blue => 'Sky Blue',
+        WalletLeatherFinish.tan => 'Sand',
+      };
+
+  void _openPersonalizationSheet() {
+    showAppSheet(
+      context,
+      title: 'Personalization',
+      child: Consumer(
+        builder: (ctx, sheetRef, _) {
+          final themeMode = sheetRef.watch(themeModeProvider);
+          final isDark = themeMode == ThemeMode.dark;
+          final leather = sheetRef.watch(walletLeatherProvider);
+          final genPrefs = sheetRef.watch(generationalPrefsProvider);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 8),
+                child: Text('APPEARANCE',
+                    style: T.label.copyWith(color: T.inkSubtle)),
+              ),
+              Glass(
+                radius: 20,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Dark Mode', style: T.text(13, w: T.w700)),
+                          const SizedBox(height: 2),
+                          Text(
+                            isDark
+                                ? 'Obsidian-ocean night theme active'
+                                : 'Airy daylight frosted glass theme',
+                            style: T.text(11, color: T.inkSub),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Semantics(
+                      label: 'Dark Mode toggle',
+                      toggled: isDark,
+                      child: Switch.adaptive(
+                        value: isDark,
+                        activeTrackColor: T.teal,
+                        onChanged: (val) => sheetRef
+                            .read(themeModeProvider.notifier)
+                            .setDarkMode(val),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 8),
+                child: Text('WALLET FINISH',
+                    style: T.label.copyWith(color: T.inkSubtle)),
+              ),
+              Glass(
+                radius: 20,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Matches translucent sleeve tint across Home & Cards',
+                      style: T.text(11.5, color: T.inkSub),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (final f in WalletLeatherFinish.values)
+                          Expanded(
+                            child: Semantics(
+                              button: true,
+                              container: true,
+                              excludeSemantics: true,
+                              selected: leather == f,
+                              label: '${f.name} wallet leather',
+                              child: GestureDetector(
+                                onTap: () => sheetRef
+                                    .read(walletLeatherProvider.notifier)
+                                    .setFinish(f),
+                                child: Column(
+                                  children: [
+                                    AnimatedContainer(
+                                      duration:
+                                          const Duration(milliseconds: 180),
+                                      width: 34,
+                                      height: 34,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        gradient:
+                                            walletFinishPreviewGradient(f),
+                                        border: Border.all(
+                                          color: leather == f
+                                              ? T.tealBright
+                                              : T.surfaceBorder,
+                                          width: leather == f ? 2.6 : 1.2,
+                                        ),
+                                        boxShadow: T.pillShadow,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      _finishLabel(f),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: T.text(
+                                        10,
+                                        w: leather == f ? T.w700 : T.w500,
+                                        color:
+                                            leather == f ? T.ink : T.inkSubtle,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 8),
+                child: Text('WORKSPACE MODE',
+                    style: T.label.copyWith(color: T.inkSubtle)),
+              ),
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: T.trackBg,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Row(
+                  children: [
+                    for (final item in [
+                      (WorkspaceMode.personal, 'Personal', MonoIconName.user),
+                      (WorkspaceMode.business, 'Business', MonoIconName.work),
+                    ])
+                      Expanded(
+                        child: PressScale(
+                          onTap: () => sheetRef
+                              .read(generationalPrefsProvider.notifier)
+                              .setWorkspaceMode(item.$1),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: genPrefs.workspaceMode == item.$1
+                                  ? T.card
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(99),
+                              boxShadow: genPrefs.workspaceMode == item.$1
+                                  ? T.pillShadow
+                                  : null,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                ShipbitsMonoIcon(
+                                  name: item.$3,
+                                  size: 14,
+                                  active: genPrefs.workspaceMode == item.$1,
+                                  primaryColor:
+                                      genPrefs.workspaceMode == item.$1
+                                          ? (item.$1 == WorkspaceMode.business
+                                              ? T.skyDeep
+                                              : T.tealPressed)
+                                          : T.inkMuted,
+                                  accentColor: T.tealMint,
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    item.$2,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: T.text(
+                                      12.5,
+                                      w: T.w700,
+                                      color: genPrefs.workspaceMode == item.$1
+                                          ? T.ink
+                                          : T.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -382,7 +603,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     }
                   },
                 ),
-                const Divider(height: 1, thickness: 1, color: T.divider),
+                Divider(height: 1, thickness: 1, color: T.divider),
                 _SettingsTile(
                   icon: LucideIcons.lockKeyhole,
                   monoIcon: MonoIconName.lock,
@@ -398,7 +619,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     _openPinModal(user);
                   },
                 ),
-                const Divider(height: 1, thickness: 1, color: T.divider),
+                Divider(height: 1, thickness: 1, color: T.divider),
                 _SettingsTile(
                   icon: LucideIcons.refreshCw,
                   monoIcon: MonoIconName.touch,
@@ -414,7 +635,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     _openResyncCardSheet(user);
                   },
                 ),
-                const Divider(height: 1, thickness: 1, color: T.divider),
+                Divider(height: 1, thickness: 1, color: T.divider),
                 _SettingsTile(
                   icon: LucideIcons.cpu,
                   monoIcon: MonoIconName.database,
@@ -444,7 +665,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     }
                   },
                 ),
-                const Divider(height: 1, thickness: 1, color: T.divider),
+                Divider(height: 1, thickness: 1, color: T.divider),
                 _SettingsTile(
                   icon: LucideIcons.store,
                   monoIcon: MonoIconName.work,
@@ -460,7 +681,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     _openBusinessProfileSheet();
                   },
                 ),
-                const Divider(height: 1, thickness: 1, color: T.divider),
+                Divider(height: 1, thickness: 1, color: T.divider),
                 _SettingsTile(
                   icon: LucideIcons.shieldAlert,
                   monoIcon: MonoIconName.bell,
@@ -671,6 +892,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(userProvider);
+    final genPrefs = ref.watch(generationalPrefsProvider);
+    final themeMode = ref.watch(themeModeProvider);
+    final leather = ref.watch(walletLeatherProvider);
+    final isDark = themeMode == ThemeMode.dark;
     final displayName =
         user.name.trim().isNotEmpty ? user.name.trim() : 'Tapat Member';
     final displayEmail =
@@ -737,132 +962,245 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        IntrinsicHeight(
-          child: Row(
+        StaggerReveal(
+          index: 1,
+          placeholderHeight: 120,
+          placeholderRadius: 22,
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Glass(
-                  radius: 22,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: Glass(
+                        radius: 22,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('CARD STATUS',
+                                style: T.label.copyWith(color: T.inkSubtle)),
+                            const SizedBox(height: 4),
+                            Text(
+                              user.cardRevoked
+                                  ? 'Blocked'
+                                  : user.cardArmed
+                                      ? 'Armed & Ready'
+                                      : 'Protected',
+                              style: T.text(
+                                14,
+                                w: T.w800,
+                                color: user.cardRevoked
+                                    ? const Color(0xFFBE123C)
+                                    : user.cardArmed
+                                        ? T.teal
+                                        : T.ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: PressScale(
+                        onTap: () => widget.onNavigate?.call('cards'),
+                        child: Glass(
+                          radius: 22,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('WALLET',
+                                  style: T.label.copyWith(color: T.inkSubtle)),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${user.virtualCards.length} ${user.virtualCards.length == 1 ? 'Card' : 'Cards'}',
+                                style:
+                                    T.text(14, w: T.w800, color: T.skyDeep),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (user.cardRevoked) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0x1AE11D48),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Row(
                     children: [
-                      Text('CARD STATUS', style: T.label.copyWith(color: T.inkSubtle)),
-                      const SizedBox(height: 4),
-                      Text(
-                        user.cardRevoked
-                            ? 'Blocked'
-                            : user.cardArmed
-                                ? 'Armed & Ready'
-                                : 'Protected',
-                        style: T.text(
-                          14,
-                          w: T.w800,
-                          color: user.cardRevoked
-                              ? const Color(0xFFBE123C)
-                              : user.cardArmed
-                                  ? T.teal
-                                  : T.ink,
+                      Expanded(
+                        child: Text(
+                          'Your card is blocked. Tap Restore to link or re-activate.',
+                          style: T.text(12,
+                              w: T.w600, color: const Color(0xFFBE123C)),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      PressScale(
+                        onTap: () => _openResyncCardSheet(user),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFBE123C),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            'Restore',
+                            style: T.text(11, w: T.w700, color: Colors.white),
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: PressScale(
-                  onTap: () => widget.onNavigate?.call('cards'),
-                  child: Glass(
-                    radius: 22,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('WALLET', style: T.label.copyWith(color: T.inkSubtle)),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${user.virtualCards.length} ${user.virtualCards.length == 1 ? 'Card' : 'Cards'}',
-                          style: T.text(14, w: T.w800, color: T.skyDeep),
+              ],
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: T.trackBg,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Row(
+                  children: [
+                    for (final item in [
+                      (WorkspaceMode.personal, 'Personal', MonoIconName.user),
+                      (WorkspaceMode.business, 'Business', MonoIconName.work),
+                    ])
+                      Expanded(
+                        child: PressScale(
+                          onTap: () => ref
+                              .read(generationalPrefsProvider.notifier)
+                              .setWorkspaceMode(item.$1),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: genPrefs.workspaceMode == item.$1
+                                  ? T.card
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(99),
+                              boxShadow: genPrefs.workspaceMode == item.$1
+                                  ? T.pillShadow
+                                  : null,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                ShipbitsMonoIcon(
+                                  name: item.$3,
+                                  size: 14,
+                                  active: genPrefs.workspaceMode == item.$1,
+                                  primaryColor:
+                                      genPrefs.workspaceMode == item.$1
+                                          ? (item.$1 == WorkspaceMode.business
+                                              ? T.skyDeep
+                                              : T.tealPressed)
+                                          : T.inkMuted,
+                                  accentColor: T.tealMint,
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    item.$2,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: T.text(
+                                      12.5,
+                                      w: T.w700,
+                                      color: genPrefs.workspaceMode == item.$1
+                                          ? T.ink
+                                          : T.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ],
-                    ),
-                  ),
+                      ),
+                  ],
                 ),
               ),
             ],
           ),
         ),
-        if (user.cardRevoked) ...[
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: const Color(0x1AE11D48),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Row(
+        const SizedBox(height: 14),
+        StaggerReveal(
+          index: 2,
+          placeholderHeight: 136,
+          placeholderRadius: 26,
+          child: Glass(
+            padding: EdgeInsets.zero,
+            child: Column(
               children: [
-                Expanded(
-                  child: Text(
-                    'Your card is blocked. Tap Restore to link or re-activate.',
-                    style: T.text(12, w: T.w600, color: const Color(0xFFBE123C)),
-                  ),
+                _SettingsTile(
+                  icon: LucideIcons.sparkles,
+                  monoIcon: MonoIconName.compass,
+                  title: 'Personalization',
+                  subtitle:
+                      '${isDark ? 'Dark' : 'Light'} mode · ${_finishLabel(leather)} wallet',
+                  bg: T.trackBg,
+                  fg: T.teal,
+                  iconBoxSize: 28,
+                  iconSize: 13.5,
+                  subtle: true,
+                  onTap: _openPersonalizationSheet,
                 ),
-                const SizedBox(width: 10),
-                PressScale(
-                  onTap: () => _openResyncCardSheet(user),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFBE123C),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Text(
-                      'Restore',
-                      style: T.text(11, w: T.w700, color: Colors.white),
-                    ),
-                  ),
+                Divider(height: 1, thickness: 1, color: T.divider),
+                _SettingsTile(
+                  icon: LucideIcons.settings,
+                  monoIcon: MonoIconName.settings,
+                  title: 'Settings',
+                  subtitle: 'Security, PIN, card controls & device sync',
+                  bg: T.trackBg,
+                  fg: T.inkMuted,
+                  iconBoxSize: 28,
+                  iconSize: 13.5,
+                  subtle: true,
+                  onTap: () => _openSettingsSheet(user),
                 ),
               ],
             ),
           ),
-        ],
-        const SizedBox(height: 16),
-        Glass(
-          padding: EdgeInsets.zero,
-          child: _SettingsTile(
-            icon: LucideIcons.settings,
-            monoIcon: MonoIconName.settings,
-            title: 'Settings',
-            subtitle: 'Security, PIN, card controls & device sync',
-            bg: T.trackBg,
-            fg: T.inkMuted,
-            iconBoxSize: 28,
-            iconSize: 13.5,
-            subtle: true,
-            onTap: () => _openSettingsSheet(user),
-          ),
         ),
         const SizedBox(height: 16),
-        HoldButton(
-          variant: BtnVariant.glass,
-          holdMs: 800,
-          width: double.infinity,
-          onConfirm: () async {
-            await ref.read(userProvider.notifier).signOut();
-            if (mounted) widget.onSignOut?.call();
-          },
-          onShortTap: () => showToast(context, 'Press & hold to sign out'),
-          child: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(LucideIcons.logOut, size: 16),
-              SizedBox(width: 8),
-              Text('Hold to Sign Out'),
-            ],
+        StaggerReveal(
+          index: 3,
+          placeholderHeight: 48,
+          placeholderRadius: 99,
+          child: HoldButton(
+            variant: BtnVariant.glass,
+            holdMs: 800,
+            width: double.infinity,
+            onConfirm: () async {
+              await ref.read(userProvider.notifier).signOut();
+              if (mounted) widget.onSignOut?.call();
+            },
+            onShortTap: () => showToast(context, 'Press & hold to sign out'),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(LucideIcons.logOut, size: 16),
+                SizedBox(width: 8),
+                Text('Hold to Sign Out'),
+              ],
+            ),
           ),
         ),
       ],
@@ -945,7 +1283,7 @@ class _SettingsTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            const Icon(LucideIcons.chevronRight, size: 16, color: T.inkFaint),
+            Icon(LucideIcons.chevronRight, size: 16, color: T.inkFaint),
           ],
         ),
       ),

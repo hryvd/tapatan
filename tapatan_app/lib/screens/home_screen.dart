@@ -51,37 +51,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String _filter = 'all'; // all | nfc | sare | cashin
   int _bellTrigger = 0;
 
-  Timer? _armedTick;
-  int _armedSecsLeft = 300;
-
-  @override
-  void initState() {
-    super.initState();
-    _armedTick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      final state = ref.read(userProvider);
-      if (state.cardArmed) {
-        if (state.cardActiveUntilEpoch > 0) {
-          final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-          final left = (state.cardActiveUntilEpoch - nowEpoch).clamp(0, 300);
-          if (left != _armedSecsLeft) {
-            setState(() => _armedSecsLeft = left);
-          }
-        } else if (_armedSecsLeft > 0) {
-          setState(() => _armedSecsLeft--);
-        }
-      } else if (_armedSecsLeft != 300) {
-        setState(() => _armedSecsLeft = 300);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _armedTick?.cancel();
-    super.dispose();
-  }
-
   String _greeting() {
     final h = DateTime.now().hour;
     if (h < 12) return 'Good morning';
@@ -97,11 +66,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       (m) => ',',
     );
     return '${amount < 0 ? '-' : ''}₱$intPart.${parts[1]}';
-  }
-
-  String _mmss(int secs) {
-    final s = secs.clamp(0, 3599);
-    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
   }
 
   void _openSecurityScreen() {
@@ -527,7 +491,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
                               color: mode == item.$1
-                                  ? Colors.white
+                                  ? T.card
                                   : Colors.transparent,
                               borderRadius: BorderRadius.circular(11),
                               boxShadow: mode == item.$1 ? T.pillShadow : null,
@@ -729,6 +693,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ],
                 ),
               ),
+              const SizedBox(height: 10),
+              Center(
+                child: LinkText(
+                  'Split a bill with friends · Tap-to-Split',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openTapToSplitSheet(user);
+                  },
+                ),
+              ),
             ],
           );
         },
@@ -765,7 +739,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
                             color: mode == entry.$1
-                                ? Colors.white
+                                ? T.card
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(11),
                             boxShadow:
@@ -865,7 +839,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: T.card,
                   borderRadius: BorderRadius.circular(22),
                   border: Border.all(color: T.surfaceBorder),
                   boxShadow: T.glassShadow,
@@ -942,186 +916,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         );
       }
     }
-  }
-
-  void _openExpressTransitSheet(UserState user) {
-    showAppSheet<void>(
-      context,
-      title: 'Express Micro-Slot',
-      child: Consumer(
-        builder: (ctx, sheetRef, _) {
-          final prefs = sheetRef.watch(generationalPrefsProvider);
-          final express = prefs.expressTransit;
-          final pct = express.capAmount > 0
-              ? (express.spentToday / express.capAmount).clamp(0.0, 1.0)
-              : 0.0;
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Glass(
-                kind: GlassKind.tint,
-                radius: 22,
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            'DUAL-ZONE HARDWARE CARD',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: T.mono(9.5, w: T.w700, color: T.skyDeep, ls: 0.8),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Badge2(
-                          express.enabled ? 'EXPRESS ON' : 'VAULT ONLY',
-                          color: express.enabled ? T.teal : T.skyDeep,
-                          textColor: express.enabled ? T.tealDark : T.skyText,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Zone 1 allows capped Suica-speed transit taps without unlocking your phone, while Zone 2 main rails stay locked behind PIN.',
-                      style: T.text(12, color: T.inkSub, height: 1.4),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Glass(
-                radius: 20,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Enable Express Transit Gate',
-                            style: T.text(13, w: T.w700),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            express.enabled
-                                ? 'Up to ₱${express.capAmount.toStringAsFixed(0)} daily cap'
-                                : 'Currently requires phone unlock for all taps',
-                            style: T.text(11, color: T.inkSub),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Switch.adaptive(
-                      value: express.enabled,
-                      activeTrackColor: T.teal,
-                      onChanged: (v) async {
-                        await sheetRef
-                            .read(generationalPrefsProvider.notifier)
-                            .toggleExpressTransit(v);
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Padding(
-                padding: const EdgeInsets.only(left: 4, bottom: 6),
-                child: Text('EXPRESS DAILY CAP', style: T.label),
-              ),
-              Row(
-                children: [50, 150, 300].map((cap) {
-                  final sel = express.capAmount.round() == cap;
-                  return Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.only(right: cap == 300 ? 0 : 8),
-                      child: PressScale(
-                        onTap: () => sheetRef
-                            .read(generationalPrefsProvider.notifier)
-                            .setExpressCap(cap.toDouble()),
-                        child: Container(
-                          height: 40,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: sel ? T.tealPale : T.inputFill,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: sel
-                                  ? T.op(T.tealBright, .45)
-                                  : Colors.transparent,
-                            ),
-                          ),
-                          child: Text(
-                            '₱$cap',
-                            style: T.text(
-                              13,
-                              w: T.w700,
-                              color: sel ? T.tealDark : T.inkSub,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 14),
-              Glass(
-                radius: 20,
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Remaining Express Allowance',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: T.text(12, w: T.w600, color: T.inkMuted),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          _peso(express.remaining),
-                          style: T.mono(12.5, w: T.w700, color: T.tealPressed),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(99),
-                      child: LinearProgressIndicator(
-                        value: pct,
-                        minHeight: 7,
-                        backgroundColor: T.trackBg,
-                        valueColor: const AlwaysStoppedAnimation<Color>(T.teal),
-                      ),
-                    ),
-                    if (express.spentToday > 0) ...[
-                      const SizedBox(height: 10),
-                      LinkText(
-                        'Reset today\'s Express usage (${_peso(express.spentToday)})',
-                        onTap: () => sheetRef
-                            .read(generationalPrefsProvider.notifier)
-                            .resetExpressDailySpend(),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
   }
 
   void _openTapToSplitSheet(UserState user) {
@@ -1230,7 +1024,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 child: Container(
                                   width: 28,
                                   height: 28,
-                                  decoration: const BoxDecoration(
+                                  decoration: BoxDecoration(
                                     color: T.trackBg,
                                     shape: BoxShape.circle,
                                   ),
@@ -1250,11 +1044,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 child: Container(
                                   width: 28,
                                   height: 28,
-                                  decoration: const BoxDecoration(
+                                  decoration: BoxDecoration(
                                     color: T.tealPale,
                                     shape: BoxShape.circle,
                                   ),
-                                  child: const Icon(LucideIcons.plus,
+                                  child: Icon(LucideIcons.plus,
                                       size: 14, color: T.tealPressed),
                                 ),
                               ),
@@ -1395,276 +1189,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  void _openWorkspaceToolsSheet(UserState user) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Consumer(
-        builder: (sheetCtx, modalRef, _) {
-          final genPrefs = modalRef.watch(generationalPrefsProvider);
-          final express = genPrefs.expressTransit;
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
-            ),
-            child: Glass(
-              kind: GlassKind.strong,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-              padding: EdgeInsets.fromLTRB(
-                20,
-                12,
-                20,
-                MediaQuery.of(sheetCtx).padding.bottom + 20,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: T.slate300,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Workspace & Tools',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: T.text(17, w: T.w800)),
-                            Text(
-                              'Mode, express slot & offline split kept off Home',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: T.text(11.5, color: T.inkSubtle),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      GlassIconBtn(
-                        icon: LucideIcons.x,
-                        onTap: () => Navigator.of(sheetCtx).pop(),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: T.trackBg,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Row(
-                      children: [
-                        for (final item in [
-                          (WorkspaceMode.personal, 'Personal', MonoIconName.user),
-                          (WorkspaceMode.business, 'Business', MonoIconName.work),
-                        ])
-                          Expanded(
-                            child: PressScale(
-                              onTap: () => modalRef
-                                  .read(generationalPrefsProvider.notifier)
-                                  .setWorkspaceMode(item.$1),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 180),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 9),
-                                decoration: BoxDecoration(
-                                  color: genPrefs.workspaceMode == item.$1
-                                      ? Colors.white
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(99),
-                                  boxShadow: genPrefs.workspaceMode == item.$1
-                                      ? T.pillShadow
-                                      : null,
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    ShipbitsMonoIcon(
-                                      name: item.$3,
-                                      size: 14,
-                                      active: genPrefs.workspaceMode == item.$1,
-                                      primaryColor:
-                                          genPrefs.workspaceMode == item.$1
-                                              ? (item.$1 ==
-                                                      WorkspaceMode.business
-                                                  ? T.skyDeep
-                                                  : T.tealPressed)
-                                              : T.inkMuted,
-                                      accentColor: T.tealMint,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        item.$2,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: T.text(
-                                          12.5,
-                                          w: T.w700,
-                                          color:
-                                              genPrefs.workspaceMode == item.$1
-                                                  ? T.ink
-                                                  : T.inkMuted,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  PressScale(
-                    onTap: () {
-                      Navigator.of(sheetCtx).pop();
-                      _openExpressTransitSheet(user);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: express.enabled ? T.tealPale : T.trackBg,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Center(
-                              child: ShipbitsMonoIcon(
-                                name: MonoIconName.touch,
-                                size: 17,
-                                active: express.enabled,
-                                primaryColor: express.enabled
-                                    ? T.tealPressed
-                                    : T.inkMuted,
-                                accentColor: T.tealMint,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Express Gate',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: T.text(13, w: T.w700),
-                                ),
-                                Text(
-                                  express.enabled
-                                      ? '${_peso(express.remaining)} left · Cap ${_peso(express.capAmount)}'
-                                      : 'Configure zero-PIN micro transit slot',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: T.text(11, color: T.inkSubtle),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Icon(LucideIcons.chevronRight,
-                              size: 16, color: T.inkSubtle),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  PressScale(
-                    onTap: () {
-                      Navigator.of(sheetCtx).pop();
-                      _openTapToSplitSheet(user);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: T.skyPale,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Center(
-                              child: ShipbitsMonoIcon(
-                                name: MonoIconName.send,
-                                size: 17,
-                                active: true,
-                                primaryColor: T.skyDeep,
-                                accentColor: T.skyLight,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Tap-to-Split',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: T.text(13, w: T.w700),
-                                ),
-                                Text(
-                                  'Collect shares via offline card tokens',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: T.text(11, color: T.inkSubtle),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Icon(LucideIcons.chevronRight,
-                              size: 16, color: T.inkSubtle),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(userProvider);
     final cardMeta = ref.watch(walletCardMetaProvider);
     final leather = ref.watch(walletLeatherProvider);
     final genPrefs = ref.watch(generationalPrefsProvider);
-    final isBusiness = genPrefs.workspaceMode == WorkspaceMode.business;
-    final express = genPrefs.expressTransit;
     final walletCards = resolveWalletCards(user, cardMeta);
     final activeIdx = resolveActiveCardIndex(walletCards, user.activeCardId);
     final activeCard = walletCards[activeIdx];
@@ -1677,13 +1207,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final firstName =
         user.name.trim().isNotEmpty ? user.name.trim().split(' ').first : 'Member';
     final armed = user.cardArmed;
-    final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final displayArmedSecs = armed
-        ? (user.cardActiveUntilEpoch > 0
-            ? (user.cardActiveUntilEpoch - nowEpoch).clamp(0, 300)
-            : _armedSecsLeft)
-        : 300;
     final pendingOrder = user.sarePendingOrder;
+    final activeCardBase = activeCard.ui.physical
+        ? const Color(0xFF071626)
+        : (ui_card.kMaterials[activeCard.ui.material]?.base ??
+            const Color(0xFF0E2A42));
+    final pocketPalette = walletPocketPaletteFor(
+      leather,
+      isDark: T.isDark,
+      tuckedCardBaseColor: activeCardBase,
+      cardTuckedBehind: true,
+    );
 
     final filtered = user.transactions.where((t) {
       if (_filter == 'all') return true;
@@ -1708,7 +1242,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const TapatanLogo(
+                  TapatanLogo(
                     size: TapatanLogoSize.sm,
                     color: T.ink,
                     accent: T.teal,
@@ -1729,21 +1263,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 GlassIconBtn(
                   icon: LucideIcons.lockKeyhole,
                   monoIcon: MonoIconName.lock,
+                  bare: true,
                   size: 30,
-                  iconSize: 13.5,
+                  iconSize: 18,
                   color: T.inkMuted,
                   onTap: widget.onLockSession ??
                       () => showToast(context, 'Tap lock on main shell'),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
                 Stack(
                   children: [
                     GlassIconBtn(
                       icon: LucideIcons.bell,
                       monoIcon: MonoIconName.bell,
                       monoTrigger: _bellTrigger,
+                      bare: true,
                       size: 30,
-                      iconSize: 13.5,
+                      iconSize: 18,
                       color: T.inkMuted,
                       onTap: () {
                         setState(() => _bellTrigger++);
@@ -1757,8 +1293,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                     if (user.cardRevoked)
                       Positioned(
-                        top: 6,
-                        right: 6,
+                        top: 5,
+                        right: 5,
                         child: Container(
                           width: 4.5,
                           height: 4.5,
@@ -1794,63 +1330,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         const SizedBox(height: 12),
 
-        // Calm Status & Workspace Strip + MagSafe Single-Card Hero Wallet
+        // Calm Active-Card Status Pill + MagSafe Wallet
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Flexible(
-                child: PressScale(
-                  onTap: () => _openWorkspaceToolsSheet(user),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: armed
-                          ? T.tealPale
-                          : Colors.white.withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(99),
-                      border: Border.all(
-                        color: armed
-                            ? T.op(T.tealBright, .35)
-                            : Colors.white.withValues(alpha: 0.9),
-                      ),
-                      boxShadow: T.pillShadow,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 6.5,
-                          height: 6.5,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: armed ? T.tealBright : T.skyDeep,
-                          ),
-                        ),
-                        const SizedBox(width: 7),
-                        Flexible(
-                          child: ShipbitsWordRoll(
-                            text: armed
-                                ? '${isBusiness ? 'Business' : 'Personal'} · Active ${_mmss(displayArmedSecs)}'
-                                : '${isBusiness ? 'Business' : 'Personal'} · Ready${express.enabled ? ' · Express' : ''}',
-                            style: T.mono(
-                              10.2,
-                              w: T.w700,
-                              color: armed ? T.tealPressed : T.ink,
-                            ).copyWith(letterSpacing: 0.35),
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Icon(
-                          LucideIcons.chevronDown,
-                          size: 13,
-                          color: armed ? T.tealPressed : T.inkSub,
-                        ),
-                      ],
-                    ),
-                  ),
+                child: _ActiveStatusPill(
+                  cardName: activeCard.ui.name,
+                  isPhysical: activeCard.ui.physical,
+                  armed: armed,
+                  activeUntilEpoch: user.cardActiveUntilEpoch,
                 ),
               ),
               const SizedBox(width: 8),
@@ -1867,7 +1358,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         style: T.text(11.5, w: T.w700, color: T.skyDeep),
                       ),
                       const SizedBox(width: 2),
-                      const Icon(LucideIcons.chevronRight,
+                      Icon(LucideIcons.chevronRight,
                           size: 14, color: T.skyDeep),
                     ],
                   ),
@@ -1878,15 +1369,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         const SizedBox(height: 8),
         ShipbitsWallet(
-          selectedIndex: 0,
+          selectedIndex: activeIdx,
           armed: armed,
           leather: leather,
+          tuckedCardBaseColor: activeCardBase,
           showLeatherPicker: false,
-          singleCardHero: true,
+          singleCardHero: false,
           animateFromHero: true,
+          enableTapToOpen: true,
+          enlargeFocusCard: true,
+          tuckCardDeep: true,
           onLeatherChanged: (f) =>
               ref.read(walletLeatherProvider.notifier).setFinish(f),
-          onSelectCard: (_) {},
+          onSelectCard: (nextIdx) {
+            if (nextIdx >= 0 && nextIdx < walletCards.length) {
+              ref
+                  .read(userProvider.notifier)
+                  .setActiveCard(walletCards[nextIdx].raw.id);
+            }
+          },
           onTapSelected: () {
             if (armed) {
               widget.onOpenOverlay?.call('nfc');
@@ -1894,38 +1395,47 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               widget.onArmCard?.call();
             }
           },
-          cards: [
-            ShipbitsWalletItem(
-              id: activeCard.ui.id,
-              label: activeCard.ui.name,
-              last4: activeCard.ui.num.length >= 4
-                  ? activeCard.ui.num.substring(activeCard.ui.num.length - 4)
-                  : activeCard.ui.num,
-              builder: (_) {
-                if (activeCard.ui.physical) {
-                  return TapatCard3D(
-                    heroTag: kHeroCardTag,
-                    handle: user.displayHandle,
-                    holder: holderUpper,
-                    cardNumber: activeCard.ui.num,
-                    forgedPads: 6,
-                    litPads: 6,
-                    hardwareInteraction: armed,
-                    nfcActive: armed,
-                    armed: armed,
-                    badge: armed ? 'READY · TAPAT LIVE' : null,
-                    interactive: false,
-                  );
+          onHoldSelected: armed
+              ? () {
+                  ref.read(userProvider.notifier).disarmCard();
+                  showToast(context, 'Tapat deactivated & tucked into wallet');
                 }
-                return Hero(
-                  tag: kHeroCardTag,
-                  child: ui_card.CardFace(
-                    card: activeCard.ui,
+              : null,
+          cards: [
+            for (var i = 0; i < walletCards.length; i++)
+              ShipbitsWalletItem(
+                id: walletCards[i].ui.id,
+                label: walletCards[i].ui.name,
+                last4: walletCards[i].ui.num.length >= 4
+                    ? walletCards[i].ui.num
+                        .substring(walletCards[i].ui.num.length - 4)
+                    : walletCards[i].ui.num,
+                builder: (_) {
+                  final cardItem = walletCards[i];
+                  final isFocused = i == activeIdx;
+                  if (cardItem.ui.physical) {
+                    return TapatCard3D(
+                      heroTag: isFocused ? kHeroCardTag : null,
+                      handle: user.displayHandle,
+                      holder: holderUpper,
+                      cardNumber: cardItem.ui.num,
+                      forgedPads: 6,
+                      litPads: 6,
+                      hardwareInteraction: armed && isFocused,
+                      nfcActive: armed && isFocused,
+                      armed: armed && isFocused,
+                      interactive: false,
+                    );
+                  }
+                  final face = ui_card.CardFace(
+                    card: cardItem.ui,
                     holder: holderUpper,
-                  ),
-                );
-              },
-            ),
+                  );
+                  return isFocused
+                      ? Hero(tag: kHeroCardTag, child: face)
+                      : face;
+                },
+              ),
           ],
           pocketOverlay: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -1945,15 +1455,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             'Wallet balance',
                             style: T.text(
                               11.5,
-                              w: T.w600,
-                              color: T.inkSub,
+                              w: T.w700,
+                              color: pocketPalette.label,
                             ),
                           ),
                           const SizedBox(width: 6),
                           Icon(
                             _hideBalance ? LucideIcons.eyeOff : LucideIcons.eye,
                             size: 13.5,
-                            color: T.inkSub,
+                            color: pocketPalette.label,
                           ),
                         ],
                       ),
@@ -1968,7 +1478,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               style: T.text(
                                 26,
                                 w: T.w800,
-                                color: T.ink,
+                                color: pocketPalette.primary,
                               ).copyWith(
                                 letterSpacing: -0.8,
                                 height: 1.05,
@@ -1979,7 +1489,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               style: T.text(
                                 26,
                                 w: T.w800,
-                                color: T.ink,
+                                color: pocketPalette.primary,
                               ).copyWith(
                                 letterSpacing: -0.8,
                                 height: 1.05,
@@ -1990,13 +1500,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     Text(
                       armed
                           ? 'TAP ACTIVE CARD TO PAY'
-                          : '${isBusiness ? 'BIZ · ' : ''}${activeCard.ui.name.toUpperCase()}',
+                          : '${activeCard.ui.name.toUpperCase()} · ${walletCards.length} ${walletCards.length == 1 ? 'CARD' : 'CARDS'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: T.mono(
                         9.2,
                         w: T.w700,
-                        color: armed ? T.tealPressed : T.inkSub,
+                        color: armed
+                            ? pocketPalette.armedAccent
+                            : pocketPalette.subtitle,
                       ).copyWith(letterSpacing: 0.5),
                     ),
                   ],
@@ -2012,269 +1524,284 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     _openCashInSheet();
                   }
                 },
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white.withValues(alpha: 0.72),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.92),
-                      width: 1.2,
+                child: SizedBox(
+                  width: 38,
+                  height: 38,
+                  child: Center(
+                    child: Icon(
+                      armed ? LucideIcons.nfc : LucideIcons.plus,
+                      color: armed
+                          ? pocketPalette.armedAccent
+                          : pocketPalette.primary,
+                      size: 22,
                     ),
-                    boxShadow: T.pillShadow,
-                  ),
-                  child: Icon(
-                    armed ? LucideIcons.nfc : LucideIcons.plus,
-                    color: armed ? T.tealPressed : T.ink,
-                    size: 19,
                   ),
                 ),
               ),
             ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        // Direct Card Gesture Prompt (no extra button strip needed)
+        Center(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 240),
+            switchInCurve: const Cubic(0.16, 1.0, 0.3, 1.0),
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.25),
+                  end: Offset.zero,
+                ).animate(anim),
+                child: child,
+              ),
+            ),
+            child: !armed
+                ? GestureDetector(
+                    key: const ValueKey('hint-tap-activate'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onArmCard,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 6),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ShipbitsMonoIcon(
+                              name: MonoIconName.touch,
+                              size: 15,
+                              active: false,
+                              primaryColor: T.skyDeep,
+                              accentColor: T.tealMint,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Tap the card to activate',
+                              style: T.text(12.5, w: T.w700, color: T.inkSub),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                : Padding(
+                    key: const ValueKey('hint-hold-deactivate'),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 6),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ShipbitsMonoIcon(
+                            name: MonoIconName.touch,
+                            size: 15,
+                            active: true,
+                            primaryColor: T.tealPressed,
+                            accentColor: T.tealMint,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Hold the card to pull and deactivate',
+                            style:
+                                T.text(12.5, w: T.w700, color: T.tealPressed),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
           ),
         ),
         const SizedBox(height: 14),
 
-        // Arm / Tap to Pay Primary Action Strip
-        if (!armed)
-          Btn(
-            width: double.infinity,
-            onTap: widget.onArmCard,
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ShipbitsMonoIcon(
-                  name: MonoIconName.touch,
-                  size: 18,
-                  active: false,
-                  primaryColor: Colors.white,
-                  accentColor: T.tealMint,
-                ),
-                SizedBox(width: 6),
-                Text('Tap to Activate Card'),
-              ],
-            ),
-          )
-        else
-          Row(
+        // 4 Quick Actions
+        StaggerReveal(
+          index: 1,
+          placeholderHeight: 82,
+          placeholderRadius: 22,
+          child: Row(
             children: [
-              Expanded(
-                child: Btn(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  onTap: () => widget.onOpenOverlay?.call('nfc'),
-                  child: const FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ShipbitsMonoIcon(
-                          name: MonoIconName.touch,
-                          size: 18,
-                          active: true,
-                          primaryColor: Colors.white,
-                          accentColor: T.tealMint,
-                        ),
-                        SizedBox(width: 6),
-                        Text('Tap to Pay'),
-                      ],
-                    ),
-                  ),
-                ),
+              _QuickActionTile(
+                icon: LucideIcons.receive,
+                monoIcon: MonoIconName.archive,
+                label: 'Receive',
+                bg: T.tealPale,
+                fg: T.teal,
+                onTap: () => _openReceiveSheet(user),
               ),
               const SizedBox(width: 10),
-              HoldButton(
-                variant: BtnVariant.glass,
-                holdMs: 750,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                onConfirm: () {
-                  ref.read(userProvider.notifier).disarmCard();
-                  showToast(context, 'Tapat tucked into wallet');
-                },
-                onShortTap: () =>
-                    showToast(context, 'Hold to tuck card into wallet'),
-                child: const FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text('Hold · Tuck'),
-                ),
+              _QuickActionTile(
+                icon: LucideIcons.send,
+                monoIcon: MonoIconName.send,
+                label: 'Send',
+                bg: T.skyPale,
+                fg: T.skyDeep,
+                onTap: () => _openSendSheet(user),
+              ),
+              const SizedBox(width: 10),
+              _QuickActionTile(
+                icon: LucideIcons.banknote,
+                monoIcon: MonoIconName.wallet,
+                label: 'Cash In',
+                bg: T.cyanPale,
+                fg: T.cyan600,
+                onTap: _openCashInSheet,
+              ),
+              const SizedBox(width: 10),
+              _QuickActionTile(
+                icon: LucideIcons.scanLine,
+                monoIcon: MonoIconName.camera,
+                label: 'Scan QR',
+                bg: T.bluePale,
+                fg: T.blueText,
+                onTap: () => _openQrSheet(user),
               ),
             ],
           ),
-        const SizedBox(height: 16),
-
-        // 4 Quick Actions
-        Row(
-          children: [
-            _QuickActionTile(
-              icon: LucideIcons.receive,
-              monoIcon: MonoIconName.archive,
-              label: 'Receive',
-              bg: T.tealPale,
-              fg: T.teal,
-              onTap: () => _openReceiveSheet(user),
-            ),
-            const SizedBox(width: 10),
-            _QuickActionTile(
-              icon: LucideIcons.send,
-              monoIcon: MonoIconName.send,
-              label: 'Send',
-              bg: T.skyPale,
-              fg: T.skyDeep,
-              onTap: () => _openSendSheet(user),
-            ),
-            const SizedBox(width: 10),
-            _QuickActionTile(
-              icon: LucideIcons.banknote,
-              monoIcon: MonoIconName.wallet,
-              label: 'Cash In',
-              bg: T.cyanPale,
-              fg: T.cyan600,
-              onTap: _openCashInSheet,
-            ),
-            const SizedBox(width: 10),
-            _QuickActionTile(
-              icon: LucideIcons.scanLine,
-              monoIcon: MonoIconName.camera,
-              label: 'Scan QR',
-              bg: T.bluePale,
-              fg: T.blueText,
-              onTap: () => _openQrSheet(user),
-            ),
-          ],
         ),
         const SizedBox(height: 16),
 
         // Two-Up Summary Cards (Dual Shield + Spent · Recent)
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: PressScale(
-                  onTap: _openSecurityScreen,
-                  child: Glass(
-                    radius: 24,
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Flexible(
-                              child: Text('Dual Shield',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: T.text(11,
-                                      w: T.w600, color: T.inkMuted)),
-                            ),
-                            const SizedBox(width: 4),
-                            const ShipbitsMonoIcon(
-                              name: MonoIconName.key,
-                              size: 17,
-                              active: true,
-                              primaryColor: T.teal,
-                              accentColor: T.tealMint,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text('99.1%', style: T.text(19, w: T.w800)),
-                        const SizedBox(height: 2),
-                        Text('JCOP4 + CNN-LSTM',
-                            style: T.text(10.5, color: T.inkSubtle)),
-                        const SizedBox(height: 10),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(99),
-                          child: Container(
-                            height: 6,
-                            color: T.trackBg,
-                            child: const Row(
-                              children: [
-                                Expanded(
-                                  flex: 52,
-                                  child: ColoredBox(color: T.teal),
-                                ),
-                                SizedBox(width: 2),
-                                Expanded(
-                                  flex: 44,
-                                  child: ColoredBox(color: T.skyDeep),
-                                ),
-                                Spacer(flex: 4),
-                              ],
+        StaggerReveal(
+          index: 2,
+          placeholderHeight: 112,
+          placeholderRadius: 24,
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: PressScale(
+                    onTap: _openSecurityScreen,
+                    child: Glass(
+                      radius: 24,
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Flexible(
+                                child: Text('Dual Shield',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: T.text(11,
+                                        w: T.w600, color: T.inkMuted)),
+                              ),
+                              const SizedBox(width: 4),
+                              const ShipbitsMonoIcon(
+                                name: MonoIconName.key,
+                                size: 17,
+                                active: true,
+                                primaryColor: T.teal,
+                                accentColor: T.tealMint,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text('99.1%', style: T.text(19, w: T.w800)),
+                          const SizedBox(height: 2),
+                          Text('Smart Chip + CNN-LSTM',
+                              style: T.text(10.5, color: T.inkSubtle)),
+                          const SizedBox(height: 10),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(99),
+                            child: Container(
+                              height: 6,
+                              color: T.trackBg,
+                              child: Row(
+                                children: [
+                                  const Expanded(
+                                    flex: 52,
+                                    child: ColoredBox(color: T.teal),
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Expanded(
+                                    flex: 44,
+                                    child: ColoredBox(color: T.skyDeep),
+                                  ),
+                                  const Spacer(flex: 4),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: PressScale(
-                  onTap: () => widget.onNavigateTab?.call('analytics'),
-                  child: Glass(
-                    radius: 24,
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Flexible(
-                              child: Text('Spent · Recent',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: T.text(11,
-                                      w: T.w600, color: T.inkMuted)),
-                            ),
-                            const SizedBox(width: 4),
-                            const ShipbitsMonoIcon(
-                              name: MonoIconName.layers,
-                              size: 17,
-                              active: true,
-                              primaryColor: T.skyDeep,
-                              accentColor: T.skyLight,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          _peso(weeklySpend),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: T.text(19, w: T.w800),
-                        ),
-                        const SizedBox(height: 2),
-                        Text('of ₱5,000 limit',
-                            style: T.text(10.5, color: T.inkSubtle)),
-                        const SizedBox(height: 10),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(99),
-                          child: Container(
-                            height: 6,
-                            color: T.trackBg,
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: FractionallySizedBox(
-                                widthFactor: limitPct.clamp(0.06, 1.0),
-                                child: Container(
-                                  decoration: const BoxDecoration(
-                                    gradient: T.btnLiquidGradient,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: PressScale(
+                    onTap: () => widget.onNavigateTab?.call('analytics'),
+                    child: Glass(
+                      radius: 24,
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Flexible(
+                                child: Text('Spent · Recent',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: T.text(11,
+                                        w: T.w600, color: T.inkMuted)),
+                              ),
+                              const SizedBox(width: 4),
+                              ShipbitsMonoIcon(
+                                name: MonoIconName.layers,
+                                size: 17,
+                                active: true,
+                                primaryColor: T.skyDeep,
+                                accentColor: T.skyLight,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _peso(weeklySpend),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: T.text(19, w: T.w800),
+                          ),
+                          const SizedBox(height: 2),
+                          Text('of ₱5,000 limit',
+                              style: T.text(10.5, color: T.inkSubtle)),
+                          const SizedBox(height: 10),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(99),
+                            child: Container(
+                              height: 6,
+                              color: T.trackBg,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: FractionallySizedBox(
+                                  widthFactor: limitPct.clamp(0.06, 1.0),
+                                  child: Container(
+                                    decoration: const BoxDecoration(
+                                      gradient: T.btnLiquidGradient,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
 
@@ -2290,7 +1817,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: T.card,
                     borderRadius: BorderRadius.circular(16),
                     boxShadow: T.pillShadow,
                   ),
@@ -2336,7 +1863,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     color: T.amberPale,
                     borderRadius: BorderRadius.circular(16),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     LucideIcons.nfc,
                     color: T.amberText,
                     size: 20,
@@ -2375,56 +1902,68 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
         // Recent Activity Ledger
         const SizedBox(height: 20),
-        SectionHeader(
-          'Recent activity',
-          trailing: Text(
-            '${filtered.length} items',
-            style: T.text(11, w: T.w600, color: T.inkSubtle),
-          ),
-        ),
-        Builder(builder: (_) {
-          const filterKeys = ['all', 'nfc', 'sare', 'cashin'];
-          const filterLabels = ['All', 'NFC Tap', 'Sar-E', 'Cash In'];
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: ShipbitsGooTabs(
-              labels: filterLabels,
-              selectedIndex: math.max(0, filterKeys.indexOf(_filter)),
-              onChanged: (i) => setState(() => _filter = filterKeys[i]),
-            ),
-          );
-        }),
-        Glass(
-          padding: EdgeInsets.zero,
-          child: filtered.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 28),
-                  child: Center(
-                    child: Text(
-                      'No transactions yet',
-                      style: T.text(12.5, color: T.inkFaint),
-                    ),
-                  ),
-                )
-              : Column(
-                  children: [
-                    for (var i = 0; i < filtered.length; i++) ...[
-                      if (i > 0)
-                        const Divider(height: 1, thickness: 1, color: T.divider),
-                      _TransactionTile(
-                        tx: filtered[i],
-                        peso: _peso,
-                        workspace: genPrefs.effectiveWorkspaceFor(filtered[i]),
-                        onTap: () => showDigitalReceiptSheet(
-                          context,
-                          ref,
-                          filtered[i],
-                          user,
-                        ),
-                      ),
-                    ],
-                  ],
+        StaggerReveal(
+          index: 3,
+          placeholderHeight: 150,
+          placeholderRadius: 24,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SectionHeader(
+                'Recent activity',
+                trailing: Text(
+                  '${filtered.length} items',
+                  style: T.text(11, w: T.w600, color: T.inkSubtle),
                 ),
+              ),
+              Builder(builder: (_) {
+                const filterKeys = ['all', 'nfc', 'sare', 'cashin'];
+                const filterLabels = ['All', 'NFC Tap', 'Sar-E', 'Cash In'];
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: ShipbitsGooTabs(
+                    labels: filterLabels,
+                    selectedIndex: math.max(0, filterKeys.indexOf(_filter)),
+                    onChanged: (i) => setState(() => _filter = filterKeys[i]),
+                  ),
+                );
+              }),
+              Glass(
+                padding: EdgeInsets.zero,
+                child: filtered.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: Text(
+                            'No transactions yet',
+                            style: T.text(12.5, color: T.inkFaint),
+                          ),
+                        ),
+                      )
+                    : Column(
+                        children: [
+                          for (var i = 0; i < filtered.length; i++) ...[
+                            if (i > 0)
+                              Divider(
+                                  height: 1, thickness: 1, color: T.divider),
+                            _TransactionTile(
+                              tx: filtered[i],
+                              peso: _peso,
+                              workspace:
+                                  genPrefs.effectiveWorkspaceFor(filtered[i]),
+                              onTap: () => showDigitalReceiptSheet(
+                                context,
+                                ref,
+                                filtered[i],
+                                user,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -2892,7 +2431,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             if (_phase == 'ready') ...[
-                              const Icon(LucideIcons.chevronUp,
+                              Icon(LucideIcons.chevronUp,
                                   color: T.skyDeep, size: 22),
                               Text(
                                 'SLIDE CARD UP OR TAP',
@@ -2978,7 +2517,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                                   children: [
                                     for (var i = 0; i < packets.length; i++) ...[
                                       if (i > 0)
-                                        const Divider(
+                                        Divider(
                                             height: 1,
                                             thickness: 1,
                                             color: T.divider),
@@ -3042,7 +2581,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                                     Container(
                                       width: 56,
                                       height: 56,
-                                      decoration: const BoxDecoration(
+                                      decoration: BoxDecoration(
                                         color: T.tealPale,
                                         shape: BoxShape.circle,
                                       ),
@@ -3082,7 +2621,7 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                                     const SizedBox(height: 14),
                                     Container(
                                       padding: const EdgeInsets.only(top: 12),
-                                      decoration: const BoxDecoration(
+                                      decoration: BoxDecoration(
                                         border: Border(
                                           top: BorderSide(color: T.divider),
                                         ),
@@ -3139,21 +2678,172 @@ class _NfcCardTransferStageState extends State<_NfcCardTransferStage> {
                       width: double.infinity,
                       onTap: () => Navigator.of(context).pop(_resultMap),
                     )
-                  else
-                    Btn.text(
-                      'Cancel',
-                      variant: BtnVariant.glass,
-                      width: double.infinity,
-                      onTap: () {
-                        NfcService.stopSession();
-                        Navigator.of(context).pop(null);
-                      },
+                    else
+                      Btn.text(
+                        'Cancel',
+                        variant: BtnVariant.glass,
+                        width: double.infinity,
+                        onTap: () {
+                          NfcService.stopSession();
+                          Navigator.of(context).pop(null);
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+    );
+  }
+}
+
+/// Self-contained 1s status pill owning the countdown ticker so HomeScreen and
+/// ShipbitsWallet never rebuild on every second tick.
+class _ActiveStatusPill extends StatefulWidget {
+  final String cardName;
+  final bool isPhysical;
+  final bool armed;
+  final int activeUntilEpoch;
+
+  const _ActiveStatusPill({
+    required this.cardName,
+    required this.isPhysical,
+    required this.armed,
+    required this.activeUntilEpoch,
+  });
+
+  @override
+  State<_ActiveStatusPill> createState() => _ActiveStatusPillState();
+}
+
+class _ActiveStatusPillState extends State<_ActiveStatusPill> {
+  Timer? _tick;
+  int _secsLeft = 300;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncNow();
+    if (widget.armed) _startTicker();
+  }
+
+  @override
+  void didUpdateWidget(_ActiveStatusPill oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.armed != widget.armed ||
+        oldWidget.activeUntilEpoch != widget.activeUntilEpoch) {
+      _syncNow();
+      if (widget.armed) {
+        _startTicker();
+      } else {
+        _tick?.cancel();
+        _tick = null;
+      }
+    }
+  }
+
+  void _syncNow() {
+    if (!widget.armed) {
+      _secsLeft = 300;
+      return;
+    }
+    if (widget.activeUntilEpoch > 0) {
+      final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      _secsLeft = (widget.activeUntilEpoch - nowEpoch).clamp(0, 300);
+    }
+  }
+
+  void _startTicker() {
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !widget.armed) return;
+      int next = _secsLeft;
+      if (widget.activeUntilEpoch > 0) {
+        final nowEpoch = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        next = (widget.activeUntilEpoch - nowEpoch).clamp(0, 300);
+      } else if (_secsLeft > 0) {
+        next = _secsLeft - 1;
+      }
+      if (next != _secsLeft) {
+        setState(() => _secsLeft = next);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  String _mmss(int secs) {
+    final s = secs.clamp(0, 3599);
+    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cleanUpper = widget.cardName
+        .replaceAll(RegExp(r'\bJCOP4\b', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        .toUpperCase();
+    final prefix = widget.armed
+        ? (widget.isPhysical || cleanUpper.isEmpty || cleanUpper == 'TAPAT CARD'
+            ? 'TAPAT ACTIVE · '
+            : '$cleanUpper ACTIVE · ')
+        : '${cleanUpper.isEmpty ? 'TAPAT CARD' : cleanUpper} · READY';
+    final textStyle = T.mono(
+      10.2,
+      w: T.w700,
+      color: widget.armed ? T.tealPressed : T.skyText,
+    ).copyWith(letterSpacing: 0.35);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      decoration: BoxDecoration(
+        color: widget.armed ? T.tealPale : T.op(T.skyPale, .9),
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(
+          color: widget.armed ? T.op(T.tealBright, .35) : T.surfaceBorder,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6.5,
+            height: 6.5,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: widget.armed ? T.tealBright : T.skyDeep,
+            ),
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    prefix,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textStyle,
+                  ),
+                  if (widget.armed)
+                    ShipbitsTimerRoll(
+                      text: _mmss(_secsLeft),
+                      style: textStyle,
                     ),
                 ],
               ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }

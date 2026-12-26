@@ -26,7 +26,6 @@ class MainShell extends ConsumerStatefulWidget {
 class _MainShellState extends ConsumerState<MainShell>
     with WidgetsBindingObserver {
   int _currentIndex = 0;
-  int _tabDir = 1;
   bool _showNfcOverlay = false;
   bool _showNfcUnlock = false;
 
@@ -52,7 +51,6 @@ class _MainShellState extends ConsumerState<MainShell>
   void _selectTab(int nextIndex) {
     if (nextIndex == _currentIndex) return;
     setState(() {
-      _tabDir = nextIndex >= _currentIndex ? 1 : -1;
       _currentIndex = nextIndex;
     });
   }
@@ -191,8 +189,8 @@ class _MainShellState extends ConsumerState<MainShell>
     }
   }
 
-  Widget _currentScreen() {
-    switch (_currentIndex) {
+  Widget _screenForIndex(int index) {
+    switch (index) {
       case 0:
         return HomeScreen(
           onArmCard: _handleArmCard,
@@ -209,7 +207,6 @@ class _MainShellState extends ConsumerState<MainShell>
         return SarEScreen(
           onNavigateHome: () => _selectTab(0),
           onCheckoutWithCard: () => setState(() {
-            _tabDir = -1;
             _currentIndex = 0;
             _showNfcOverlay = true;
           }),
@@ -247,21 +244,26 @@ class _MainShellState extends ConsumerState<MainShell>
               bottom: false,
               child: HeroMode(
                 enabled: homeHeroEnabled,
-                child: DirectionalSwitcher(
-                  duration: const Duration(milliseconds: 320),
-                  direction: _tabDir,
-                  slideOffset: 0.055,
-                  disableHeroOnExit: false,
-                  child: KeyedSubtree(
-                    key: ValueKey('app$_currentIndex'),
-                    child: _currentScreen(),
-                  ),
+                child: ProgressiveTabStage(
+                  tabIndex: _currentIndex,
+                  builder: _screenForIndex,
                 ),
               ),
             ),
             AppBottomNav.positioned(
               index: _currentIndex,
               onTap: _selectTab,
+            ),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  key: const ValueKey('nfc-overlay-backdrop-fade'),
+                  opacity: (_showNfcUnlock || _showNfcOverlay) ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  child: ColoredBox(color: T.inkOp(.38)),
+                ),
+              ),
             ),
             Positioned.fill(
               child: IgnorePointer(
@@ -296,6 +298,7 @@ class _MainShellState extends ConsumerState<MainShell>
                             accountSlot: user.activeAccountSlot,
                             activeCardName: user.activeCard?.provider,
                             singleTapAutoLock: user.singleTapAutoLock,
+                            includeBackdrop: false,
                             onActivatedCard: (res) =>
                                 _handleActivatedCard(res, fromUnlock: true),
                             onPosSpendReconciled: _handlePosSpendReconciled,
@@ -342,6 +345,7 @@ class _MainShellState extends ConsumerState<MainShell>
                             accountSlot: user.activeAccountSlot,
                             activeCardName: user.activeCard?.provider,
                             singleTapAutoLock: user.singleTapAutoLock,
+                            includeBackdrop: false,
                             highRiskThreshold:
                                 genPrefs.businessProfile.adaptiveRiskThreshold,
                             onActivatedCard: _handleActivatedCard,

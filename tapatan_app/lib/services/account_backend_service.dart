@@ -387,7 +387,7 @@ class AccountBackendService {
         : 'TAPAT MEMBER';
     return CardData(
       id: 'card-tapat-primary',
-      provider: 'Tapat JCOP4',
+      provider: 'Tapat Card',
       cardNumber: '4532 •••• •••• $suffix',
       holderName: cleanHolder,
       expiry: '12/28',

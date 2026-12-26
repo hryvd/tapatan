@@ -634,7 +634,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
           children: [
             Row(
               children: [
-                const Icon(LucideIcons.info, size: 16, color: T.skyDeep),
+                Icon(LucideIcons.info, size: 16, color: T.skyDeep),
                 const SizedBox(width: 8),
                 Text('Thesis Context', style: T.text(14, w: T.w700, color: T.ink)),
               ],
@@ -672,7 +672,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                     color: T.skyPale,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(LucideIcons.creditCard, color: T.skyDeep, size: 20),
+                  child: Icon(LucideIcons.creditCard, color: T.skyDeep, size: 20),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -1022,7 +1022,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                     ],
                   ),
                 ),
-                const Badge2('Live', color: T.teal, textColor: T.tealPressed),
+                Badge2('Live', color: T.teal, textColor: T.tealPressed),
               ],
             ),
             const SizedBox(height: 12),
@@ -1066,8 +1066,8 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
                 ],
               ),
             ),
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 6),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
               child: Center(
                 child: Icon(LucideIcons.arrowDown, size: 13, color: T.inkFaint),
               ),
@@ -1274,7 +1274,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
         children: [
           Row(
             children: [
-              const Icon(LucideIcons.award, size: 18, color: T.amberText),
+              Icon(LucideIcons.award, size: 18, color: T.amberText),
               const SizedBox(width: 8),
               Text('Thesis Research Targets', style: T.text(14, w: T.w700)),
             ],
@@ -1310,7 +1310,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
               ],
             ),
           ),
-          const Badge2('Current', color: T.teal, textColor: T.tealPressed),
+          Badge2('Current', color: T.teal, textColor: T.tealPressed),
         ],
       ),
     ),
@@ -1593,8 +1593,8 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
   }
 
   static Widget _archArrow() {
-    return const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 4),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Icon(LucideIcons.arrowRight, size: 12, color: T.inkFaint),
     );
   }
@@ -1874,7 +1874,7 @@ class _SecurityInfoScreenState extends State<SecurityInfoScreen> {
   }
 
   Widget _buildAuthTiersTable() {
-    const tiers = [
+    final tiers = [
       {'tier': 'Micro', 'amt': '< ₱100', 'auth': 'Tap-and-go (zero-PIN)', 'c': T.teal},
       {'tier': 'Low', 'amt': '₱100–₱500', 'auth': 'Card tap (counter check)', 'c': T.skyDeep},
       {'tier': 'Medium', 'amt': '₱500–₱5000', 'auth': 'Card + on-card PIN verify', 'c': T.amberText},

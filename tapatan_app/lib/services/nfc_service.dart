@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'card_wallet_protocol.dart';
 import 'jcop_apdu_service.dart';
+import 'nfc_context_bridge.dart';
 import 'offline_voucher_ledger.dart';
 
 // ── Card Identity ──────────────────────────────────────────────────────────
@@ -113,6 +114,9 @@ class NfcService {
         errorMessageIos: errorMessage,
       );
     } catch (_) {}
+    if (!_isBusy) {
+      await NfcContextBridge.endScan();
+    }
   }
 
   static String get _holdCardInstruction => Platform.isIOS
@@ -174,6 +178,7 @@ class NfcService {
     bool tagHandled = false;
 
     try {
+      final scanGen = await NfcContextBridge.beginScan();
       await NfcManager.instance.startSession(
         pollingOptions: {
           NfcPollingOption.iso14443,
@@ -182,6 +187,7 @@ class NfcService {
         onSessionErrorIos: (NfcReaderSessionErrorIos err) {
           if (!tagHandled && !completer.isCompleted) {
             _isBusy = false;
+            unawaited(NfcContextBridge.endScan(scanGen));
             completer.complete({
               'success': false,
               'cancelled': true,
@@ -346,6 +352,7 @@ class NfcService {
     bool tagHandled = false;
 
     try {
+      final scanGen = await NfcContextBridge.beginScan();
       await NfcManager.instance.startSession(
         pollingOptions: {
           NfcPollingOption.iso14443,
@@ -355,6 +362,7 @@ class NfcService {
         onSessionErrorIos: (NfcReaderSessionErrorIos err) {
           if (!tagHandled && !completer.isCompleted) {
             _isBusy = false;
+            unawaited(NfcContextBridge.endScan(scanGen));
             completer.complete({
               'success': false,
               'cancelled': true,
@@ -1555,6 +1563,7 @@ class NfcService {
     bool tagHandled = false;
 
     try {
+      final scanGen = await NfcContextBridge.beginScan();
       await NfcManager.instance.startSession(
         pollingOptions: {
           NfcPollingOption.iso14443,
@@ -1563,6 +1572,7 @@ class NfcService {
             'Hold the top of your iPhone near your Tapat JCOP4 Smart Card.',
         onSessionErrorIos: (NfcReaderSessionErrorIos err) {
           if (!tagHandled && !completer.isCompleted) {
+            unawaited(NfcContextBridge.endScan(scanGen));
             completer.complete({
               'success': false,
               'cancelled': true,

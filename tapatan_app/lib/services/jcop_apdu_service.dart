@@ -9,6 +9,7 @@ import 'package:nfc_manager/nfc_manager_android.dart';
 import 'package:nfc_manager/nfc_manager_ios.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'nfc_context_bridge.dart';
 import 'turing_composition_cipher.dart';
 
 // ── APDU Status Words ─────────────────────────────────────────────────────
@@ -146,6 +147,7 @@ class JcopApduService {
     bool tagHandled = false;
 
     try {
+      final scanGen = await NfcContextBridge.beginScan();
       await NfcManager.instance.startSession(
         pollingOptions: {
           NfcPollingOption.iso14443,
@@ -154,6 +156,7 @@ class JcopApduService {
             'Hold the top of your iPhone near your Tapat JCOP4 Smart Card.',
         onSessionErrorIos: (NfcReaderSessionErrorIos error) {
           if (!tagHandled && !completer.isCompleted) {
+            unawaited(NfcContextBridge.endScan(scanGen));
             completer.complete({
               'success': false,
               'cancelled': true,
@@ -196,19 +199,22 @@ class JcopApduService {
         },
       );
 
-      Future.delayed(Duration(seconds: timeoutSeconds), () {
+      Future.delayed(Duration(seconds: timeoutSeconds), () async {
         if (!completer.isCompleted) {
-          NfcManager.instance.stopSession(
-            errorMessageIos: 'No card detected — timed out.',
+          await stopSession(
+            errorMessage: 'No card detected — timed out.',
           );
-          completer.complete({
-            'success': false,
-            'error':
-                'No Tapat JCOP4 card detected — hold card steady and try again',
-          });
+          if (!completer.isCompleted) {
+            completer.complete({
+              'success': false,
+              'error':
+                  'No Tapat JCOP4 card detected — hold card steady and try again',
+            });
+          }
         }
       });
     } catch (e) {
+      await stopSession();
       if (!completer.isCompleted) {
         completer.complete({'success': false, 'error': e.toString()});
       }
@@ -228,6 +234,7 @@ class JcopApduService {
         errorMessageIos: errorMessage,
       );
     } catch (_) {}
+    await NfcContextBridge.endScan();
   }
 
   // ── Low-Level APDU Transceive ────────────────────────────────────────────

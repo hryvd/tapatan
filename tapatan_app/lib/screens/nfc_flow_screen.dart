@@ -39,6 +39,7 @@ class NfcFlowScreen extends StatefulWidget {
   final double? highRiskThreshold;
   final ValueChanged<Map<String, dynamic>>? onActivatedCard;
   final ValueChanged<Map<String, dynamic>>? onPosSpendReconciled;
+  final bool includeBackdrop;
 
   const NfcFlowScreen({
     super.key,
@@ -55,6 +56,7 @@ class NfcFlowScreen extends StatefulWidget {
     this.highRiskThreshold,
     this.onActivatedCard,
     this.onPosSpendReconciled,
+    this.includeBackdrop = true,
   });
 
   @override
@@ -343,7 +345,7 @@ class _NfcFlowScreenState extends State<NfcFlowScreen> {
       return Material(
         type: MaterialType.transparency,
         child: Container(
-          color: T.inkOp(.38),
+          color: widget.includeBackdrop ? T.inkOp(.38) : Colors.transparent,
           alignment: Alignment.bottomCenter,
           padding: EdgeInsets.only(
               bottom: MediaQuery.of(context).viewInsets.bottom),

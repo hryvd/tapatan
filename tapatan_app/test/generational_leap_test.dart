@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:secure_nfc_pay/main.dart';
+import 'package:secure_nfc_pay/providers/theme_provider.dart';
 import 'package:secure_nfc_pay/providers/user_provider.dart';
 import 'package:secure_nfc_pay/providers/wallet_cards_provider.dart';
 import 'package:secure_nfc_pay/screens/analytics_screen.dart';
@@ -17,6 +18,7 @@ import 'package:secure_nfc_pay/screens/virtual_cards_screen.dart';
 import 'package:secure_nfc_pay/services/account_backend_service.dart';
 import 'package:secure_nfc_pay/services/generational_features.dart';
 import 'package:secure_nfc_pay/ui/shipbits_wallet.dart';
+import 'package:secure_nfc_pay/ui/tokens.dart';
 import 'package:secure_nfc_pay/ui/widgets.dart';
 
 void main() {
@@ -342,7 +344,7 @@ void main() {
   });
 
   group('Generational Leap UI & Overflow QA', () {
-    testWidgets('HomeScreen Personal<->Business flip, Express Gate, Tap-to-Split, and Digital e-OR work cleanly at 360x780 & 390x844', (tester) async {
+    testWidgets('HomeScreen removes Personal/Business & color dots, supports Receive -> Tap-to-Split & Digital e-OR at 360x780 & 390x844', (tester) async {
       for (final vp in [const Size(360, 780), const Size(390, 844)]) {
         SharedPreferences.setMockInitialValues({});
         await AccountBackendService.initialize();
@@ -358,43 +360,18 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 300));
 
-        // 0. Home shows only 1 large singleCardHero MagSafe card & calm strip
+        // 0. Home has zero Personal / Business toggle and zero wallet color dots
         final homeWallet = tester.widget<ShipbitsWallet>(find.byType(ShipbitsWallet));
-        expect(homeWallet.singleCardHero, isTrue);
-        expect(homeWallet.cards.length, 1);
-        expect(find.textContaining('Personal · Ready'), findsOneWidget);
+        expect(homeWallet.showLeatherPicker, isFalse);
+        expect(homeWallet.enableTapToOpen, isTrue);
+        expect(find.text('Personal'), findsNothing);
+        expect(find.text('Business'), findsNothing);
+        expect(find.bySemanticsLabel('brown wallet leather'), findsNothing);
 
-        // 1. Open Workspace & Tools sheet -> flip Personal <-> Business cleanly
-        await tester.tap(find.textContaining('Personal · Ready'));
+        // 1. Open Receive sheet -> Tap-to-Split offline share calculator
+        await tester.tap(find.text('Receive'));
         await tester.pumpAndSettle();
-        expect(find.text('Workspace & Tools'), findsOneWidget);
-        expect(find.text('Business'), findsOneWidget);
-        await tester.tap(find.text('Business'));
-        await tester.pump(const Duration(milliseconds: 200));
-        await tester.tapAt(Offset(vp.width / 2, 40));
-        await tester.pumpAndSettle();
-        expect(find.textContaining('BIZ ·'), findsOneWidget);
-        expect(find.textContaining('Business · Ready'), findsOneWidget);
-
-        // 2. Express Gate opens from Workspace & Tools and turns on PHP 300 daily cap
-        await tester.tap(find.textContaining('Business · Ready'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Express Gate'));
-        await tester.pumpAndSettle();
-        expect(find.text('Express Micro-Slot'), findsOneWidget);
-        await tester.tap(find.byType(Switch).first);
-        await tester.pump(const Duration(milliseconds: 150));
-        await tester.tap(find.text('₱300'));
-        await tester.pump(const Duration(milliseconds: 150));
-        await tester.tapAt(Offset(vp.width / 2, 40));
-        await tester.pumpAndSettle();
-        expect(find.textContaining('Business · Ready · Express'), findsOneWidget);
-
-        // 3. Re-open Workspace & Tools -> Express status + Tap-to-Split offline shares
-        await tester.tap(find.textContaining('Business · Ready · Express'));
-        await tester.pumpAndSettle();
-        expect(find.text('₱300.00 left · Cap ₱300.00'), findsOneWidget);
-        await tester.tap(find.text('Tap-to-Split'));
+        await tester.tap(find.text('Split a bill with friends · Tap-to-Split'));
         await tester.pumpAndSettle();
         expect(find.text('PER-PERSON SHARE'), findsOneWidget);
         await tester.enterText(find.byType(TextFormField).first, '1200');
@@ -404,7 +381,7 @@ void main() {
         await tester.tapAt(Offset(vp.width / 2, 40));
         await tester.pumpAndSettle();
 
-        // 4. Seeding a transaction & tapping it opens BIR Digital e-OR sheet
+        // 2. Seeding a transaction & tapping it opens BIR Digital e-OR sheet
         final homeContainer =
             ProviderScope.containerOf(tester.element(find.byType(HomeScreen)));
         homeContainer.read(userProvider.notifier).topUp(1500, source: 'Initial Cash In');
@@ -552,7 +529,8 @@ void main() {
       expect(copiedClipboard!, contains('Office Warehouse'));
       expect(tester.takeException(), isNull);
 
-      // Profile Settings Hub @ 360x780
+      // Profile Personalization & Settings Hub @ 360x780
+      addTearDown(() => T.setDarkMode(false));
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
@@ -560,6 +538,38 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 250));
+
+      // Personal <-> Business workspace switcher lives cleanly on Profile
+      expect(find.text('Personal'), findsOneWidget);
+      expect(find.text('Business'), findsOneWidget);
+      await tester.tap(find.text('Business'));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(
+        container.read(generationalPrefsProvider).workspaceMode,
+        WorkspaceMode.business,
+      );
+
+      // Personalization sheet provides Dark Mode + Wallet Finish + Workspace Mode
+      await tester.tap(find.text('Personalization'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dark Mode'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Dark Mode toggle'));
+      await tester.pumpAndSettle();
+      expect(container.read(themeModeProvider), ThemeMode.dark);
+      expect(T.isDark, isTrue);
+
+      await tester.tap(find.bySemanticsLabel('brown wallet leather'));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(container.read(walletLeatherProvider), WalletLeatherFinish.brown);
+
+      await tester.tap(find.bySemanticsLabel('Dark Mode toggle'));
+      await tester.pumpAndSettle();
+      expect(container.read(themeModeProvider), ThemeMode.light);
+      expect(T.isDark, isFalse);
+
+      await tester.tapAt(const Offset(180, 40));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
 

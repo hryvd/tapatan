@@ -15,12 +15,30 @@
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">?android:colorBackground</item>
     </style>
+    <style name="TapPopupWindowAnimation">
+        <item name="android:activityOpenEnterAnimation">@anim/popup_no_anim</item>
+        <item name="android:activityOpenExitAnimation">@anim/popup_no_anim</item>
+        <item name="android:activityCloseEnterAnimation">@anim/popup_no_anim</item>
+        <item name="android:activityCloseExitAnimation">@anim/popup_no_anim</item>
+        <item name="android:taskOpenEnterAnimation">@anim/popup_no_anim</item>
+        <item name="android:taskOpenExitAnimation">@anim/popup_no_anim</item>
+        <item name="android:taskCloseEnterAnimation">@anim/popup_no_anim</item>
+        <item name="android:taskCloseExitAnimation">@anim/popup_no_anim</item>
+        <item name="android:taskToFrontEnterAnimation">@anim/popup_no_anim</item>
+        <item name="android:taskToFrontExitAnimation">@anim/popup_no_anim</item>
+        <item name="android:taskToBackEnterAnimation">@anim/popup_no_anim</item>
+        <item name="android:taskToBackExitAnimation">@anim/popup_no_anim</item>
+        <item name="android:windowEnterAnimation">@anim/popup_no_anim</item>
+        <item name="android:windowExitAnimation">@anim/popup_no_anim</item>
+    </style>
     <style name="TapPopupTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowContentOverlay">@null</item>
-        <item name="android:backgroundDimEnabled">true</item>
-        <item name="android:backgroundDimAmount">0.48</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowAnimationStyle">@style/TapPopupWindowAnimation</item>
+        <item name="android:backgroundDimEnabled">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

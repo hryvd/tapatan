@@ -179,6 +179,18 @@ final walletLeatherProvider =
   (ref) => WalletLeatherNotifier(),
 );
 
+/// Strips hardware model codes (`JCOP4`) from customer-facing card labels.
+String sanitizeCardDisplayName(String raw, {bool isPhysical = false}) {
+  final cleaned = raw
+      .replaceAll(RegExp(r'\bJCOP4\b', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (cleaned.isEmpty || cleaned.toLowerCase() == 'tapat') {
+    return isPhysical ? 'Tapat Card' : 'Tapat Virtual Card';
+  }
+  return cleaned;
+}
+
 /// Resolves all real registered cards (plus a clean primary fallback when empty)
 /// so Home, Cards, and Android tap activation stay visually and logically identical.
 List<ResolvedWalletCard> resolveWalletCards(
@@ -239,12 +251,17 @@ List<ResolvedWalletCard> resolveWalletCards(
                 ? 'Fleet · Controlled'
                 : baseTag;
 
+    final displayName = sanitizeCardDisplayName(
+      c.provider.isNotEmpty ? c.provider : 'Tapat Card',
+      isPhysical: isPhysical,
+    );
+
     list.add(
       ResolvedWalletCard(
         raw: c,
         ui: ui_card.CardData(
           id: c.id,
-          name: c.provider.isNotEmpty ? c.provider : 'Tapat Card',
+          name: displayName,
           material: material,
           network: network,
           num: c.cardNumber.isNotEmpty ? c.cardNumber : '•••• •••• •••• ••••',
@@ -286,7 +303,7 @@ List<ResolvedWalletCard> resolveWalletCards(
         ),
         ui: ui_card.CardData(
           id: 'card-tapat-primary',
-          name: 'Tapat Smart Card',
+          name: 'Tapat Card',
           material: 'obsidian',
           network: 'NFC CARD',
           num: '•••• •••• •••• $tail',

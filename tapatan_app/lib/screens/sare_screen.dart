@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/user_provider.dart';
+import '../ui/motion.dart';
 import '../ui/shipbits_icons.dart';
 import '../ui/shipbits_ui.dart';
 import '../ui/tokens.dart';
@@ -34,7 +35,7 @@ class SarEProduct {
   });
 }
 
-const kSarEProducts = [
+final kSarEProducts = [
   SarEProduct(
     id: 'p1',
     name: 'Nescafé 3-in-1',
@@ -489,7 +490,7 @@ class _SarEScreenState extends ConsumerState<SarEScreen> {
                           if (term.isNotEmpty)
                             GestureDetector(
                               onTap: () => setState(() => _searchCtrl.clear()),
-                              child: const Icon(LucideIcons.x,
+                              child: Icon(LucideIcons.x,
                                   size: 16, color: T.inkSubtle),
                             ),
                         ],
@@ -593,7 +594,7 @@ class _SarEScreenState extends ConsumerState<SarEScreen> {
                                       height: 32,
                                       decoration: BoxDecoration(
                                         shape: BoxShape.circle,
-                                        color: s.full ? T.teal : Colors.white,
+                                        color: s.full ? T.teal : T.card,
                                       ),
                                       child: Icon(
                                         s.full
@@ -644,141 +645,161 @@ class _SarEScreenState extends ConsumerState<SarEScreen> {
               ],
               const SizedBox(height: 12),
 
-              // Category Tabs (Shipbits GooTabs)
-              ShipbitsGooTabs(
-                labels: kSarECategories,
-                selectedIndex:
-                    math.max(0, kSarECategories.indexOf(_selectedCategory)),
-                onChanged: (i) =>
-                    setState(() => _selectedCategory = kSarECategories[i]),
-              ),
-              const SizedBox(height: 14),
-
-              if (filtered.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 40),
-                  child: Center(
-                    child: Text(
-                      'No items match "${_searchCtrl.text.trim()}"',
-                      style: T.text(13, color: T.inkSubtle),
+              // Category Tabs + Product Grid (progressive skeleton -> fade reveal)
+              StaggerReveal(
+                index: 1,
+                placeholderHeight: 280,
+                placeholderRadius: 22,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ShipbitsGooTabs(
+                      labels: kSarECategories,
+                      selectedIndex:
+                          math.max(0, kSarECategories.indexOf(_selectedCategory)),
+                      onChanged: (i) =>
+                          setState(() => _selectedCategory = kSarECategories[i]),
                     ),
-                  ),
-                )
-              else
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
-                    childAspectRatio: 0.78,
-                  ),
-                  itemCount: filtered.length,
-                  itemBuilder: (_, i) {
-                    final p = filtered[i];
-                    final qty = _cart[p.id] ?? 0;
-                    final here = _sells(_selectedStore, p.id);
-                    return Opacity(
-                      opacity: here ? 1.0 : 0.48,
-                      child: Glass(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                    color: p.iconBg,
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                  child: Icon(p.icon, color: p.iconFg, size: 22),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: here ? T.inputFill : T.redPale,
-                                    borderRadius: BorderRadius.circular(99),
-                                  ),
-                                  child: Text(
-                                    here ? '${p.stock} left' : 'Out',
-                                    style: T.text(
-                                      10,
-                                      w: T.w700,
-                                      color: here ? T.inkMuted : T.red500,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              p.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: T.text(13.5, w: T.w700),
-                            ),
-                            Text(
-                              p.unit,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: T.text(11, color: T.inkSubtle),
-                            ),
-                            const Spacer(),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  '₱${p.price.toStringAsFixed(0)}',
-                                  style: T.text(16, w: T.w800),
-                                ),
-                                if (!here)
-                                  Text('N/A',
-                                      style: T.text(11, color: T.inkFaint))
-                                else if (qty == 0)
-                                  PressScale(
-                                    onTap: () => _modifyQty(p.id, 1),
-                                    child: Container(
-                                      width: 32,
-                                      height: 32,
-                                      decoration: BoxDecoration(
-                                        gradient: T.btnLiquidGradient,
-                                        shape: BoxShape.circle,
-                                        boxShadow: T.pillShadow,
-                                      ),
-                                      child: const Icon(LucideIcons.plus,
-                                          size: 16, color: Colors.white),
-                                    ),
-                                  )
-                                else
+                    const SizedBox(height: 14),
+
+                    if (filtered.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 40),
+                        child: Center(
+                          child: Text(
+                            'No items match "${_searchCtrl.text.trim()}"',
+                            style: T.text(13, color: T.inkSubtle),
+                          ),
+                        ),
+                      )
+                    else
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          mainAxisSpacing: 12,
+                          crossAxisSpacing: 12,
+                          childAspectRatio: 0.78,
+                        ),
+                        itemCount: filtered.length,
+                        itemBuilder: (_, i) {
+                          final p = filtered[i];
+                          final qty = _cart[p.id] ?? 0;
+                          final here = _sells(_selectedStore, p.id);
+                          return Opacity(
+                            opacity: here ? 1.0 : 0.48,
+                            child: Glass(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
                                   Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
-                                      _qtyBtn(LucideIcons.minus,
-                                          () => _modifyQty(p.id, -1)),
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8),
-                                        child: Text('$qty',
-                                            style: T.text(13, w: T.w800)),
+                                      Container(
+                                        width: 44,
+                                        height: 44,
+                                        decoration: BoxDecoration(
+                                          color: p.iconBg,
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                        ),
+                                        child: Icon(p.icon,
+                                            color: p.iconFg, size: 22),
                                       ),
-                                      _qtyBtn(LucideIcons.plus,
-                                          () => _modifyQty(p.id, 1)),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color:
+                                              here ? T.inputFill : T.redPale,
+                                          borderRadius:
+                                              BorderRadius.circular(99),
+                                        ),
+                                        child: Text(
+                                          here ? '${p.stock} left' : 'Out',
+                                          style: T.text(
+                                            10,
+                                            w: T.w700,
+                                            color:
+                                                here ? T.inkMuted : T.red500,
+                                          ),
+                                        ),
+                                      ),
                                     ],
                                   ),
-                              ],
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    p.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: T.text(13.5, w: T.w700),
+                                  ),
+                                  Text(
+                                    p.unit,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: T.text(11, color: T.inkSubtle),
+                                  ),
+                                  const Spacer(),
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        '₱${p.price.toStringAsFixed(0)}',
+                                        style: T.text(16, w: T.w800),
+                                      ),
+                                      if (!here)
+                                        Text('N/A',
+                                            style:
+                                                T.text(11, color: T.inkFaint))
+                                      else if (qty == 0)
+                                        PressScale(
+                                          onTap: () => _modifyQty(p.id, 1),
+                                          child: Container(
+                                            width: 32,
+                                            height: 32,
+                                            decoration: BoxDecoration(
+                                              gradient: T.btnLiquidGradient,
+                                              shape: BoxShape.circle,
+                                              boxShadow: T.pillShadow,
+                                            ),
+                                            child: const Icon(LucideIcons.plus,
+                                                size: 16, color: Colors.white),
+                                          ),
+                                        )
+                                      else
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            _qtyBtn(LucideIcons.minus,
+                                                () => _modifyQty(p.id, -1)),
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 8),
+                                              child: Text('$qty',
+                                                  style: T.text(13, w: T.w800)),
+                                            ),
+                                            _qtyBtn(LucideIcons.plus,
+                                                () => _modifyQty(p.id, 1)),
+                                          ],
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
-                          ],
-                        ),
+                          );
+                        },
                       ),
-                    );
-                  },
+                  ],
                 ),
+              ),
             ],
           ),
 

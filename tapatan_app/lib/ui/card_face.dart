@@ -56,10 +56,10 @@ final Map<String, CardMaterial> kMaterials = {
   ], const Color(0xFF0891B2), const Color(0xFFBAE6FD)),
   'chrome': CardMaterial('Holo Silver', [
     cssLinear(135, const [Color(0xFFF8FAFC), Color(0xFFCBD5E1), Color(0xFFE2E8F0)], const [0, .48, 1]),
-  ], const Color(0xFFCBD5E1), T.skyDeep),
+  ], const Color(0xFFCBD5E1), const Color(0xFF0284C7)),
   'emerald': CardMaterial('Teal Mint', [
     cssLinear(135, const [Color(0xFF0F766E), Color(0xFF0D9488), Color(0xFF14B8A6)], const [0, .52, 1]),
-  ], const Color(0xFF0D9488), T.tealPale),
+  ], const Color(0xFF0D9488), const Color(0xFFCCFBF1)),
   'indigo': CardMaterial('Cobalt Sky', [
     cssLinear(135, const [Color(0xFF1E3A8A), Color(0xFF0284C7), Color(0xFF0EA5E9)], const [0, .60, 1]),
   ], const Color(0xFF0284C7), const Color(0xFF7DD3FC)),
@@ -240,8 +240,8 @@ class PassFace extends StatelessWidget {
                 child: CodeMark(qr: qr, value: card.code ?? ''),
               ),
             ]),
-            Positioned(left: c.maxWidth - 110, top: -8, child: Container(width: 16, height: 16, decoration: const BoxDecoration(color: T.bg, shape: BoxShape.circle))),
-            Positioned(left: c.maxWidth - 110, bottom: -8, child: Container(width: 16, height: 16, decoration: const BoxDecoration(color: T.bg, shape: BoxShape.circle))),
+            Positioned(left: c.maxWidth - 110, top: -8, child: Container(width: 16, height: 16, decoration: BoxDecoration(color: T.bg, shape: BoxShape.circle))),
+            Positioned(left: c.maxWidth - 110, bottom: -8, child: Container(width: 16, height: 16, decoration: BoxDecoration(color: T.bg, shape: BoxShape.circle))),
           ]),
         );
       }),
@@ -325,7 +325,7 @@ class CardFace extends StatelessWidget {
                   width: 48,
                   height: 48,
                   decoration: BoxDecoration(shape: BoxShape.circle, color: T.white(.88), boxShadow: T.pillShadow),
-                  child: const Icon(LucideIcons.lock, size: 20, color: T.skyDeep),
+                  child: Icon(LucideIcons.lock, size: 20, color: T.skyDeep),
                 ),
               ),
             ),
@@ -406,7 +406,7 @@ class _Card3DState extends State<Card3D> with TickerProviderStateMixin {
   void _startSensor() {
     if (_sub != null) return;
     try {
-      _sub = accelerometerEventStream(samplingPeriod: SensorInterval.uiInterval).listen((e) {
+      _sub = accelerometerEventStream(samplingPeriod: SensorInterval.gameInterval).listen((e) {
         _sensorOk = true;
         final g = math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
         if (g < 1) return;
@@ -414,7 +414,7 @@ class _Card3DState extends State<Card3D> with TickerProviderStateMixin {
         final pitch = math.atan2(e.z, e.y) - 0.75; // relative to a comfortable reading angle
         final tx = pitch.clamp(-_maxTilt, _maxTilt).toDouble();
         final ty = roll.clamp(-_maxTilt, _maxTilt).toDouble();
-        const a = 0.18; // responsive low-pass
+        const a = 0.22; // responsive 90-120Hz low-pass
         final c = _gyro.value;
         _gyro.value = Offset(c.dx + (tx - c.dx) * a, c.dy + (ty - c.dy) * a);
       }, onError: (Object _) {
@@ -577,14 +577,21 @@ class _Card3DState extends State<Card3D> with TickerProviderStateMixin {
   }
 
   Widget _animated(Widget front) {
-    final back = Transform(alignment: Alignment.center, transform: Matrix4.rotationY(math.pi), child: widget.back);
+    final cachedFront = RepaintBoundary(child: front);
+    final back = RepaintBoundary(
+      child: Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.rotationY(math.pi),
+        child: widget.back,
+      ),
+    );
     return AnimatedBuilder(
       animation: Listenable.merge([_in, _flip, _touch, _gyro]),
       builder: (_, _) {
         final t = _touch.value;
         final g = _gyro.value;
-        final v = const Cubic(0.22, 1.0, 0.36, 1.0).transform(_in.value);
-        final flip = const Cubic(0.22, 1.0, 0.36, 1.0).transform(_flip.value);
+        final v = const Cubic(0.16, 1.0, 0.3, 1.0).transform(_in.value);
+        final flip = const Cubic(0.16, 1.0, 0.3, 1.0).transform(_flip.value);
         final flipArc = math.sin(flip * math.pi);
         final rx = (_sensorOk ? 0.0 : 8 * math.pi / 180) - t.dy * 0.21 + g.dx + (1 - v) * 0.35 - flipArc * 0.12;
         final ry = (_sensorOk ? 0.0 : -12 * math.pi / 180) + t.dx * 0.31 + g.dy + flip * math.pi;
@@ -594,14 +601,40 @@ class _Card3DState extends State<Card3D> with TickerProviderStateMixin {
           ..rotateX(rx)
           ..rotateY(ry);
         final s = (0.90 + 0.10 * v) * (1.0 + 0.06 * flipArc);
-        final txLive = (t.dx + g.dy * 1.4).clamp(-1.0, 1.0);
-        final tyLive = (t.dy - g.dx * 1.4).clamp(-1.0, 1.0);
-        final liveFront = (txLive == 0 && tyLive == 0) ? front : widget.front(txLive, tyLive);
+        final txLive = ((t.dx + g.dy * 1.4) * 0.7).clamp(-0.9, 0.9);
+        final tyLive = ((t.dy - g.dx * 1.4) * 0.7).clamp(-0.9, 0.9);
+        final faceNode = showFront
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(T.rCard),
+                child: Stack(
+                  children: [
+                    cachedFront,
+                    if (txLive != 0 || tyLive != 0)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: RadialGradient(
+                                center: Alignment(txLive, tyLive),
+                                radius: 1.05,
+                                colors: [
+                                  Colors.white.withValues(alpha: 0.16),
+                                  Colors.transparent,
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              )
+            : back;
         return Transform.translate(
           offset: Offset(widget.enterFrom.dx * (1 - v), widget.enterFrom.dy * (1 - v)),
           child: Transform.scale(
             scale: s,
-            child: Transform(alignment: Alignment.center, transform: m, child: showFront ? liveFront : back),
+            child: Transform(alignment: Alignment.center, transform: m, child: faceNode),
           ),
         );
       },

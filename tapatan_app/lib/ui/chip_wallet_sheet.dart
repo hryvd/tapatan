@@ -24,9 +24,9 @@ Future<void> showChipWalletInspectorSheet(
     builder: (ctx) {
       final bottomInset = MediaQuery.of(ctx).padding.bottom;
       return Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: T.bg,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
         ),
         padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomInset),
         child: SingleChildScrollView(
@@ -79,7 +79,7 @@ Future<void> showChipWalletInspectorSheet(
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(ctx),
-                    icon: const Icon(
+                    icon: Icon(
                       LucideIcons.x,
                       size: 18,
                       color: T.inkSub,
@@ -260,7 +260,7 @@ Future<void> showChipWalletInspectorSheet(
                   children: [
                     Row(
                       children: [
-                        const Icon(
+                        Icon(
                           LucideIcons.shieldCheck,
                           size: 15,
                           color: T.skyText,

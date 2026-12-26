@@ -729,3 +729,138 @@ class ShipbitsWordRoll extends StatelessWidget {
     );
   }
 }
+
+/// 6. Shipbits TimerRoll: Per-character countdown reel where ONLY changed
+/// digits slide upward out of view as the next digit slides upward in.
+class ShipbitsTimerRoll extends StatelessWidget {
+  final String text;
+  final TextStyle style;
+  final Duration duration;
+
+  const ShipbitsTimerRoll({
+    super.key,
+    required this.text,
+    required this.style,
+    this.duration = const Duration(milliseconds: 240),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tabularStyle = style.copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final chars = text.split('');
+    final slotHeight = (style.height ?? 1.2) * (style.fontSize ?? 12.0);
+
+    return Semantics(
+      label: text,
+      child: ExcludeSemantics(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            for (var i = 0; i < chars.length; i++)
+              _SlideUpCharSlot(
+                key: ValueKey('tr-${chars.length - i}'),
+                char: chars[i],
+                style: tabularStyle,
+                slotHeight: slotHeight,
+                duration: duration,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SlideUpCharSlot extends StatefulWidget {
+  final String char;
+  final TextStyle style;
+  final double slotHeight;
+  final Duration duration;
+
+  const _SlideUpCharSlot({
+    super.key,
+    required this.char,
+    required this.style,
+    required this.slotHeight,
+    required this.duration,
+  });
+
+  @override
+  State<_SlideUpCharSlot> createState() => _SlideUpCharSlotState();
+}
+
+class _SlideUpCharSlotState extends State<_SlideUpCharSlot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  String? _prevChar;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: widget.duration,
+      value: 1.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(_SlideUpCharSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.char == widget.char) return;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduce) {
+      _prevChar = null;
+      _ctrl.value = 1.0;
+    } else {
+      _prevChar = oldWidget.char;
+      _ctrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: widget.slotHeight,
+      child: ClipRect(
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (_, _) {
+            final t = const Cubic(0.16, 1.0, 0.3, 1.0).transform(_ctrl.value);
+            if (_prevChar == null || t >= 0.999) {
+              return Center(child: Text(widget.char, style: widget.style));
+            }
+            return Stack(
+              alignment: Alignment.center,
+              children: [
+                Opacity(
+                  opacity: (1.0 - t).clamp(0.0, 1.0),
+                  child: Transform.translate(
+                    offset: Offset(0, -t * widget.slotHeight),
+                    child: Text(_prevChar!, style: widget.style),
+                  ),
+                ),
+                Opacity(
+                  opacity: t.clamp(0.0, 1.0),
+                  child: Transform.translate(
+                    offset: Offset(0, (1.0 - t) * widget.slotHeight),
+                    child: Text(widget.char, style: widget.style),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

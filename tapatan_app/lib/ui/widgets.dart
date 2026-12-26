@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../utils/error_messages.dart';
@@ -607,7 +608,7 @@ class _SlideToConfirmState extends State<SlideToConfirm>
                       child: Container(
                         width: handleSize,
                         height: handleSize,
-                        decoration: const BoxDecoration(
+                        decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           gradient: T.btnLiquidGradient,
                           boxShadow: T.pillShadow,
@@ -630,7 +631,7 @@ class _SlideToConfirmState extends State<SlideToConfirm>
   }
 }
 
-/// Circular glass-pill icon button (light surface with dark icon).
+/// Glass or bare icon button (bare mode renders cleanly with no white circle).
 class GlassIconBtn extends StatelessWidget {
   final IconData icon;
   final MonoIconName? monoIcon;
@@ -639,6 +640,7 @@ class GlassIconBtn extends StatelessWidget {
   final double size;
   final double iconSize;
   final Color? color;
+  final bool bare;
   const GlassIconBtn({
     super.key,
     required this.icon,
@@ -648,26 +650,40 @@ class GlassIconBtn extends StatelessWidget {
     this.size = 36,
     this.iconSize = 16,
     this.color,
+    this.bare = false,
   });
   @override
   Widget build(BuildContext context) {
     final fg = color ?? T.ink;
+    final iconWidget = monoIcon != null
+        ? ShipbitsMonoIcon(
+            name: monoIcon!,
+            size: iconSize,
+            active: true,
+            trigger: monoTrigger,
+            primaryColor: fg,
+            accentColor: fg.withValues(alpha: 0.45),
+          )
+        : Icon(icon, size: iconSize, color: fg);
+
+    if (bare) {
+      return PressScale(
+        onTap: onTap,
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Center(child: iconWidget),
+        ),
+      );
+    }
+
     return PressScale(
       onTap: onTap,
       child: Glass(
         kind: GlassKind.pill,
         width: size,
         height: size,
-        child: monoIcon != null
-            ? ShipbitsMonoIcon(
-                name: monoIcon!,
-                size: iconSize,
-                active: true,
-                trigger: monoTrigger,
-                primaryColor: fg,
-                accentColor: fg.withValues(alpha: 0.45),
-              )
-            : Icon(icon, size: iconSize, color: fg),
+        child: iconWidget,
       ),
     );
   }
@@ -879,14 +895,14 @@ class Numpad extends StatelessWidget {
                   },
                   child: Container(
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: T.card,
                       borderRadius: BorderRadius.circular(T.rKey),
                       border: Border.all(color: T.surfaceBorder),
                       boxShadow: T.pillShadow,
                     ),
                     child: Center(
                       child: k == '⌫'
-                          ? const Icon(LucideIcons.delete, size: 20, color: T.inkSub)
+                          ? Icon(LucideIcons.delete, size: 20, color: T.inkSub)
                           : Text(k, style: T.text(20, w: T.w700, color: T.ink)),
                     ),
                   ),
@@ -1034,17 +1050,18 @@ class LinkText extends StatelessWidget {
       );
 }
 
-// ───────────────────────── Airy Light Aurora Background ─────────────────────────
+// ───────────────────────── Adaptive Aurora Background ─────────────────────────
 class AppBackground extends StatelessWidget {
   final Widget child;
   const AppBackground({super.key, required this.child});
 
   @override
   Widget build(BuildContext context) {
+    final dark = T.isDark;
     return Stack(
       fit: StackFit.expand,
       children: [
-        const RepaintBoundary(
+        RepaintBoundary(
           child: ColoredBox(
             color: T.bg,
             child: Stack(
@@ -1053,18 +1070,24 @@ class AppBackground extends StatelessWidget {
                 DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: RadialGradient(
-                      center: Alignment(0.85, -0.88),
+                      center: const Alignment(0.85, -0.88),
                       radius: 0.95,
-                      colors: [Color(0x3338BDF8), Color(0x0038BDF8)],
+                      colors: [
+                        dark ? const Color(0x2838BDF8) : const Color(0x3338BDF8),
+                        const Color(0x0038BDF8),
+                      ],
                     ),
                   ),
                 ),
                 DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: RadialGradient(
-                      center: Alignment(-0.88, 0.72),
+                      center: const Alignment(-0.88, 0.72),
                       radius: 0.90,
-                      colors: [Color(0x2814B8A6), Color(0x0014B8A6)],
+                      colors: [
+                        dark ? const Color(0x2214B8A6) : const Color(0x2814B8A6),
+                        const Color(0x0014B8A6),
+                      ],
                     ),
                   ),
                 ),
@@ -1128,12 +1151,55 @@ class AppBottomNav extends StatefulWidget {
   State<AppBottomNav> createState() => _AppBottomNavState();
 }
 
-class _AppBottomNavState extends State<AppBottomNav> {
-  double? _scrubPos;
+class _AppBottomNavState extends State<AppBottomNav>
+    with TickerProviderStateMixin {
+  late final AnimationController _pillPosCtrl;
+  late final AnimationController _liftCtrl;
   final Map<int, int> _triggers = {};
+  bool _dragging = false;
+  double _dragPos = 0.0;
+  double _velX = 0.0;
+  int _hoverIdx = 0;
+
+  static const _pillSpring = SpringDescription(
+    mass: 0.72,
+    stiffness: 380,
+    damping: 30,
+  );
+
+  static const _liftSpring = SpringDescription(
+    mass: 0.75,
+    stiffness: 340,
+    damping: 26,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _hoverIdx = widget.index;
+    _pillPosCtrl = AnimationController.unbounded(
+      vsync: this,
+      value: widget.index.toDouble(),
+    );
+    _liftCtrl = AnimationController.unbounded(vsync: this, value: 0.0);
+  }
 
   void _trigger(int i) {
     _triggers[i] = (_triggers[i] ?? 0) + 1;
+  }
+
+  void _drive(
+    AnimationController ctrl,
+    double target,
+    SpringDescription spring, {
+    double velocity = 0.0,
+  }) {
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduce) {
+      ctrl.value = target;
+      return;
+    }
+    ctrl.animateWith(SpringSimulation(spring, ctrl.value, target, velocity));
   }
 
   @override
@@ -1141,159 +1207,290 @@ class _AppBottomNavState extends State<AppBottomNav> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.index != widget.index) {
       _trigger(widget.index);
+      _hoverIdx = widget.index;
+      if (!_dragging) {
+        _drive(_pillPosCtrl, widget.index.toDouble(), _pillSpring);
+        final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+        if (!reduce) {
+          _liftCtrl.value = 0.42;
+          _drive(_liftCtrl, 0.0, _liftSpring);
+        }
+      }
     }
+  }
+
+  @override
+  void dispose() {
+    _pillPosCtrl.dispose();
+    _liftCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onDragStart(DragStartDetails d, double slotW, int n) {
+    _pillPosCtrl.stop();
+    final pos = ((d.localPosition.dx / slotW) - 0.5).clamp(-0.18, n - 0.82);
+    final nearest = pos.round().clamp(0, n - 1);
+    setState(() {
+      _dragging = true;
+      _dragPos = pos;
+      _hoverIdx = nearest;
+      _velX = 0.0;
+    });
+    _pillPosCtrl.value = pos;
+    _drive(_liftCtrl, 1.0, _liftSpring);
+    HapticFeedback.selectionClick();
+  }
+
+  void _onDragUpdate(DragUpdateDetails d, double slotW, int n) {
+    if (!_dragging) return;
+    final pos = ((d.localPosition.dx / slotW) - 0.5).clamp(-0.18, n - 0.82);
+    final nearest = pos.round().clamp(0, n - 1);
+    if (nearest != _hoverIdx) {
+      HapticFeedback.selectionClick();
+      _trigger(nearest);
+    }
+    final instantVx = (d.delta.dx / math.max(1.0, slotW)).clamp(-0.6, 0.6);
+    _velX = _velX * 0.6 + instantVx * 0.4;
+    _pillPosCtrl.value = pos;
+    setState(() {
+      _dragPos = pos;
+      _hoverIdx = nearest;
+    });
+  }
+
+  void _onDragEnd(DragEndDetails d, double slotW, int n) {
+    if (!_dragging) return;
+    final target = _dragPos.round().clamp(0, n - 1);
+    final vxTabs = (d.velocity.pixelsPerSecond.dx / math.max(24.0, slotW))
+        .clamp(-4.5, 4.5);
+    setState(() {
+      _dragging = false;
+      _velX = 0.0;
+      _hoverIdx = target;
+      _trigger(target);
+    });
+    _drive(_pillPosCtrl, target.toDouble(), _pillSpring, velocity: vxTabs);
+    _drive(_liftCtrl, 0.0, _liftSpring);
+    if (target != widget.index) {
+      widget.onTap(target);
+    }
+  }
+
+  void _onDragCancel() {
+    if (!_dragging) return;
+    setState(() {
+      _dragging = false;
+      _velX = 0.0;
+      _hoverIdx = widget.index;
+    });
+    _drive(_pillPosCtrl, widget.index.toDouble(), _pillSpring);
+    _drive(_liftCtrl, 0.0, _liftSpring);
   }
 
   @override
   Widget build(BuildContext context) {
     final n = widget.tabs.length;
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final isDark = T.isDark;
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(T.rNav),
-        boxShadow: T.navShadow,
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(T.rNav),
-        clipBehavior: Clip.antiAlias,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-          child: Container(
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              color: T.navFill,
-              borderRadius: BorderRadius.circular(T.rNav),
-            ),
-            child: LayoutBuilder(builder: (context, c) {
-              final w = c.maxWidth / n;
-              return GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragUpdate: (d) {
-                  final pos = ((d.localPosition.dx / w) - 0.5).clamp(0.0, n - 1.0);
-                  setState(() => _scrubPos = pos);
-                },
-                onHorizontalDragEnd: (_) {
-                  if (_scrubPos != null) {
-                    final target = _scrubPos!.round().clamp(0, n - 1);
-                    setState(() {
-                      _scrubPos = null;
-                      _trigger(target);
-                    });
-                    widget.onTap(target);
-                  }
-                },
-                onHorizontalDragCancel: () => setState(() => _scrubPos = null),
-                child: SizedBox(
-                  height: 52,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      AnimatedPositioned(
-                        duration: reduce
-                            ? Duration.zero
-                            : const Duration(milliseconds: 300),
-                        curve: Curves.easeOutBack,
-                        left: w * widget.index,
-                        width: w,
-                        top: 0,
-                        bottom: 0,
+    final inactiveSolidColor =
+        isDark ? const Color(0xFF8EA1B6) : const Color(0xFF556576);
+    final activePrimaryGreen =
+        isDark ? const Color(0xFF14B8A6) : const Color(0xFF0B8A79);
+    final activeAccentGreen =
+        isDark ? const Color(0xFF28CCBA) : const Color(0xFF17A894);
+
+    return LayoutBuilder(
+      builder: (context, outerC) {
+        final totalW = outerC.maxWidth.isFinite ? outerC.maxWidth : 340.0;
+        const pad = 5.0;
+        final innerW = math.max(100.0, totalW - pad * 2);
+        final slotW = innerW / n;
+
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragStart: (d) => _onDragStart(d, slotW, n),
+          onHorizontalDragUpdate: (d) => _onDragUpdate(d, slotW, n),
+          onHorizontalDragEnd: (d) => _onDragEnd(d, slotW, n),
+          onHorizontalDragCancel: _onDragCancel,
+          child: SizedBox(
+            height: 62,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                // 1. Soft Frosted Base Dock Rail (no stroke, no outer shadow)
+                Positioned.fill(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(T.rNav),
+                    clipBehavior: Clip.antiAlias,
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: T.navFill,
+                          borderRadius: BorderRadius.circular(T.rNav),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+                // 2. Clean Tinted-Green Scaling Pill (grows on drag/press, shrinks on release;
+                // zero highlight, zero shadow, zero stroke)
+                AnimatedBuilder(
+                  animation: Listenable.merge([_pillPosCtrl, _liftCtrl]),
+                  builder: (_, _) {
+                    final pos = _pillPosCtrl.value.clamp(-0.22, n - 0.78);
+                    final lift = reduce
+                        ? 0.0
+                        : _liftCtrl.value.clamp(0.0, 1.12);
+                    final velStretch = reduce ? 0.0 : _velX.abs().clamp(0.0, 1.0);
+                    const baseH = 52.0;
+                    final pillW =
+                        slotW * (1.0 + 0.18 * lift + 0.08 * velStretch);
+                    final pillH = baseH * (1.0 + 0.24 * lift);
+                    final centerX = pad + (pos + 0.5) * slotW;
+                    final left = centerX - pillW / 2.0;
+                    final top = 5.0 - (pillH - baseH) / 2.0;
+                    final radius = pillH / 2.0;
+
+                    return Positioned(
+                      left: left,
+                      top: top,
+                      width: pillW,
+                      height: pillH,
+                      child: IgnorePointer(
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            gradient: T.navLensGradient,
-                            borderRadius: BorderRadius.circular(T.rNavItem),
+                            borderRadius: BorderRadius.circular(radius),
+                            color: isDark
+                                ? Color.fromRGBO(20, 184, 166, 0.24 + 0.14 * lift)
+                                : Color.fromRGBO(16, 185, 129, 0.18 + 0.14 * lift),
                           ),
                         ),
                       ),
-                      Row(
-                        children: [
-                          for (var i = 0; i < n; i++)
-                            Expanded(
-                              child: Builder(builder: (_) {
-                                final isSelected = i == widget.index;
-                                final dist = _scrubPos != null
-                                    ? (i - _scrubPos!).abs()
-                                    : 99.0;
-                                final proximity = _scrubPos != null
-                                    ? math.max(0.0, 1.0 - 0.45 * dist)
-                                    : 0.0;
-                                final lift = reduce ? 0.0 : proximity;
-                                final scale = reduce
-                                    ? 1.0
-                                    : (isSelected ? 1.08 : 1.0) + 0.16 * lift;
-                                final dy = -4.0 * lift;
+                    );
+                  },
+                ),
 
-                                return Semantics(
-                                  label: widget.tabs[i].label,
-                                  button: true,
-                                  selected: isSelected,
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTapDown: (_) => setState(() => _scrubPos = i.toDouble()),
-                                    onTapCancel: () => setState(() => _scrubPos = null),
-                                    onTap: () {
-                                      setState(() {
-                                        _scrubPos = null;
-                                        _trigger(i);
-                                      });
-                                      widget.onTap(i);
-                                    },
-                                    child: Center(
-                                      child: AnimatedContainer(
-                                        duration: reduce
-                                            ? Duration.zero
-                                            : const Duration(milliseconds: 200),
-                                        curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-                                        transform: Matrix4.translationValues(0, dy, 0),
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          mainAxisAlignment: MainAxisAlignment.center,
-                                          children: [
-                                            Transform.scale(
-                                              scale: scale,
-                                              child: ShipbitsMonoIcon(
-                                                name: widget.tabs[i].monoIcon,
-                                                size: 23,
-                                                active: isSelected,
-                                                trigger: _triggers[i] ?? 0,
-                                                primaryColor: isSelected
-                                                    ? T.teal
-                                                    : const Color(0xFF536374),
-                                                accentColor: isSelected
-                                                    ? T.tealMint
-                                                    : const Color(0xFF9FB0C2),
+                // 3. Five Icon-Only Interactive Slots (zero Text labels)
+                Positioned.fill(
+                  child: Padding(
+                    padding: const EdgeInsets.all(pad),
+                    child: AnimatedBuilder(
+                      animation: Listenable.merge([_pillPosCtrl, _liftCtrl]),
+                      builder: (_, _) {
+                        final lensPos = _pillPosCtrl.value;
+                        final lift = reduce
+                            ? 0.0
+                            : _liftCtrl.value.clamp(0.0, 1.0);
+
+                        return Row(
+                          children: [
+                            for (var i = 0; i < n; i++)
+                              Expanded(
+                                child: Builder(builder: (_) {
+                                  final isSelected = i == widget.index;
+                                  final isHovered = _dragging && i == _hoverIdx;
+                                  final useGreenTwoTone =
+                                      _dragging ? isHovered : isSelected;
+                                  final dist = (i - lensPos).abs();
+                                  final proximity = (1.0 - 0.52 * dist).clamp(0.0, 1.0);
+                                  final scale = reduce
+                                      ? 1.0
+                                      : (useGreenTwoTone ? 1.08 : 1.0) +
+                                          0.16 * proximity * lift;
+                                  final dy = reduce ? 0.0 : -3.5 * proximity * lift;
+
+                                  return Semantics(
+                                    label: widget.tabs[i].label,
+                                    button: true,
+                                    selected: isSelected,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTapDown: (_) {
+                                        if (!reduce) {
+                                          _drive(_liftCtrl, 0.45, _liftSpring);
+                                        }
+                                      },
+                                      onTapCancel: () {
+                                        if (!_dragging) {
+                                          _drive(_liftCtrl, 0.0, _liftSpring);
+                                        }
+                                      },
+                                      onTap: () {
+                                        setState(() {
+                                          _hoverIdx = i;
+                                          _trigger(i);
+                                        });
+                                        if (!reduce) {
+                                          _drive(
+                                            _pillPosCtrl,
+                                            i.toDouble(),
+                                            _pillSpring,
+                                          );
+                                          _drive(_liftCtrl, 0.0, _liftSpring);
+                                        }
+                                        widget.onTap(i);
+                                      },
+                                      child: Center(
+                                        child: Transform.translate(
+                                          offset: Offset(0, dy),
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Transform.scale(
+                                                scale: scale,
+                                                child: ShipbitsMonoIcon(
+                                                  name: widget.tabs[i].monoIcon,
+                                                  size: 23,
+                                                  active: useGreenTwoTone,
+                                                  monochrome: !useGreenTwoTone,
+                                                  trigger: _triggers[i] ?? 0,
+                                                  primaryColor: useGreenTwoTone
+                                                      ? activePrimaryGreen
+                                                      : inactiveSolidColor,
+                                                  accentColor: useGreenTwoTone
+                                                      ? activeAccentGreen
+                                                      : inactiveSolidColor,
+                                                ),
                                               ),
-                                            ),
-                                            const SizedBox(height: 3),
-                                            AnimatedContainer(
-                                              duration: reduce
-                                                  ? Duration.zero
-                                                  : const Duration(milliseconds: 220),
-                                              width: isSelected ? 4 : 0,
-                                              height: 4,
-                                              decoration: const BoxDecoration(
-                                                color: T.teal,
-                                                shape: BoxShape.circle,
+                                              const SizedBox(height: 3),
+                                              AnimatedContainer(
+                                                duration: reduce
+                                                    ? Duration.zero
+                                                    : const Duration(
+                                                        milliseconds: 220),
+                                                width: (isSelected && !_dragging)
+                                                    ? 4
+                                                    : 0,
+                                                height: 4,
+                                                decoration: BoxDecoration(
+                                                  color: activePrimaryGreen,
+                                                  shape: BoxShape.circle,
+                                                ),
                                               ),
-                                            ),
-                                          ],
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                );
-                              }),
-                            ),
-                        ],
-                      ),
-                    ],
+                                  );
+                                }),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
                 ),
-              );
-            }),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -1418,11 +1615,11 @@ class _SheetBody extends StatelessWidget {
                           child: Container(
                             width: 32,
                             height: 32,
-                            decoration: const BoxDecoration(
+                            decoration: BoxDecoration(
                               color: T.inputFill,
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(LucideIcons.x, size: 16, color: T.inkSub),
+                            child: Icon(LucideIcons.x, size: 16, color: T.inkSub),
                           ),
                         ),
                       ],

@@ -27,6 +27,7 @@ class NfcUnlockScreen extends StatefulWidget {
   final ValueChanged<Map<String, dynamic>>? onPosSpendReconciled;
   final VoidCallback onUnlocked;
   final VoidCallback onBack;
+  final bool includeBackdrop;
 
   const NfcUnlockScreen({
     super.key,
@@ -42,6 +43,7 @@ class NfcUnlockScreen extends StatefulWidget {
     this.onPosSpendReconciled,
     required this.onUnlocked,
     required this.onBack,
+    this.includeBackdrop = true,
   });
 
   @override
@@ -235,7 +237,7 @@ class _NfcUnlockScreenState extends State<NfcUnlockScreen> {
         type: MaterialType.transparency,
         child: ClipRect(
           child: Container(
-            color: T.inkOp(.38),
+            color: widget.includeBackdrop ? T.inkOp(.38) : Colors.transparent,
             alignment: Alignment.bottomCenter,
             child: Glass(
               kind: GlassKind.strong,
